@@ -43,6 +43,11 @@ export interface AddWalletPayload {
   label?: string;
 }
 
+/** An extended public key of a Bitcoin account, which the server reads without Zerion. */
+export function isBitcoinKey(address: string): boolean {
+  return /^[xyz]pub/.test(address);
+}
+
 export async function fetchWallets(): Promise<CryptoWallet[]> {
   const res = await api.get<{ success: boolean; data: CryptoWallet[] }>('/crypto/wallets');
   return res.data.data;
