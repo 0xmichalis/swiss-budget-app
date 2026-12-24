@@ -14,7 +14,9 @@ import { config } from '../config.js';
 import { AppError } from '../middleware/error-handler.js';
 
 const STATUS_TIMEOUT_MS = 5_000;
-const MAX_OUTPUT_BYTES = 1024 * 1024;
+const MODELS_TIMEOUT_MS = 15_000;
+/** The model list alone is 1 MiB. */
+const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 /** Two holdings being rated at once. Each call is a process of its own. */
 const MAX_RUNNING = 8;
 
@@ -29,6 +31,7 @@ const SETTINGS = [
 ];
 
 export interface ChatGptRequest {
+  model: string;
   system: string;
   user: string;
   effort: 'low' | 'medium';
@@ -98,10 +101,34 @@ export async function chatGptReady(): Promise<boolean> {
   }
 }
 
+const modelsSchema = z.object({
+  models: z.array(z.object({ slug: z.string(), display_name: z.string(), visibility: z.string(), priority: z.number() })),
+});
+
+/** Models Codex offers, best first. Empty when it cannot say. Sends no prompt. */
+export async function chatGptModels(): Promise<{ id: string; name: string }[]> {
+  try {
+    const { stdout } = await runCodex(['debug', 'models'], { timeoutMs: MODELS_TIMEOUT_MS });
+    return modelsSchema.parse(JSON.parse(stdout)).models
+      .filter((m) => m.visibility === 'list')
+      .sort((a, b) => a.priority - b.priority)
+      .map((m) => ({ id: m.slug, name: m.display_name }));
+  } catch {
+    return [];
+  }
+}
+
+/** For the user's terminal: signing in needs a browser. */
+export function chatGptLoginCommand(): string {
+  const quote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
+  const home = quote(codexHome());
+  return `mkdir -p ${home} && CODEX_HOME=${home} ${quote(config().CODEX_PATH)} login`;
+}
+
 function toAppError(message: string): AppError {
   if (/usage limit|rate limit/i.test(message)) return new AppError('CHATGPT_LIMIT', 'Your ChatGPT plan has reached its usage limit. Try again later.', 503);
   if (/model/i.test(message) && /not supported|not found|does not exist/i.test(message)) {
-    return new AppError('CHATGPT_MODEL', 'Your ChatGPT plan does not offer this model. Change CHATGPT_MODEL.', 502);
+    return new AppError('CHATGPT_MODEL', 'Your ChatGPT plan does not offer this model. Choose another one in Settings.', 502);
   }
   return new AppError('CHATGPT_ERROR', 'ChatGPT returned an error. Try again.', 502);
 }
@@ -133,8 +160,7 @@ export async function askChatGpt(req: ChatGptRequest): Promise<{ text: string; m
   running++;
   let dir: string | null = null;
   try {
-    if (!await chatGptReady()) throw new AppError('CHATGPT_LOGIN', 'The app is not signed in to ChatGPT. See the README for the sign-in command.', 409);
-    const model = config().CHATGPT_MODEL;
+    if (!await chatGptReady()) throw new AppError('CHATGPT_LOGIN', 'The app is not signed in to ChatGPT. Settings has the sign-in command.', 409);
     // Files, not arguments: other users of this machine can see the arguments of a process.
     dir = await mkdtemp(join(tmpdir(), 'swiss-budget-chatgpt-'));
     const systemFile = join(dir, 'system.md');
@@ -144,13 +170,13 @@ export async function askChatGpt(req: ChatGptRequest): Promise<{ text: string; m
     const settings = [...SETTINGS, `model_reasoning_effort="${req.effort}"`, `model_instructions_file=${JSON.stringify(systemFile)}`];
     const { stdout } = await runCodex([
       'exec', '--json', '--ephemeral', '--ignore-user-config', '--ignore-rules', '--skip-git-repo-check', '--sandbox', 'read-only',
-      '--model', model,
+      '--model', req.model,
       ...DISABLED_FEATURES.flatMap((f) => ['--disable', f]),
       ...settings.flatMap((s) => ['-c', s]),
       ...(req.schema ? ['--output-schema', schemaFile] : []),
       '-',
     ], { cwd: dir, input: req.user, timeoutMs: req.timeoutMs });
-    return { text: readAnswer(stdout), modelId: model };
+    return { text: readAnswer(stdout), modelId: req.model };
   } finally {
     running--;
     if (dir) await rm(dir, { recursive: true, force: true });
@@ -158,9 +184,9 @@ export async function askChatGpt(req: ChatGptRequest): Promise<{ text: string; m
 }
 
 /** Ask for an answer that matches `schema`. */
-export async function askChatGptForJson<T extends z.ZodType>(req: { system: string; user: string; schema: T }): Promise<{ value: z.infer<T>; modelId: string }> {
+export async function askChatGptForJson<T extends z.ZodType>(req: { model: string; system: string; user: string; schema: T }): Promise<{ value: z.infer<T>; modelId: string }> {
   const { text, modelId } = await askChatGpt({
-    system: req.system, user: req.user, schema: z.toJSONSchema(req.schema), effort: 'medium', timeoutMs: 4 * 60_000,
+    model: req.model, system: req.system, user: req.user, schema: z.toJSONSchema(req.schema), effort: 'medium', timeoutMs: 4 * 60_000,
   });
   let json: unknown;
   try {

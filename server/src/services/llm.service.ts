@@ -3,6 +3,7 @@ import { logger } from '../utils/logger.js';
 import { askChatGpt, chatGptReady } from '../external/chatgpt.client.js';
 import { AppError } from '../middleware/error-handler.js';
 import { config } from '../config.js';
+import { aiSettings } from './ai-settings.service.js';
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', 'host.docker.internal']);
 // Node's global agents can use environment proxies independently of Axios.
@@ -66,6 +67,7 @@ async function chatWithChatGpt(messages: Message[], schema?: Record<string, unkn
     : `The conversation so far, as JSON. Answer the last user message.\n${JSON.stringify(turns)}`;
   try {
     const { text } = await askChatGpt({
+      model: aiSettings().chatGptModel,
       system: system || 'Answer the request directly, in the format it asks for.', user, schema, effort: 'low', timeoutMs: TIMEOUT_MS,
     });
     return text;
@@ -135,7 +137,7 @@ export async function isAvailable(): Promise<boolean> {
 }
 
 export function modelSettings() {
-  if (usesChatGpt()) return { aiProvider: 'chatgpt', aiModel: config().CHATGPT_MODEL, aiEnabled: true };
+  if (usesChatGpt()) return { aiProvider: 'chatgpt', aiModel: aiSettings().chatGptModel, aiEnabled: true };
   const { provider, model, request } = endpoint();
   return { aiProvider: provider, aiModel: model ?? null, aiEnabled: request !== null };
 }

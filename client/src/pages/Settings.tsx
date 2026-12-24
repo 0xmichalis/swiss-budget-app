@@ -8,6 +8,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { ApiKeys } from '@/components/settings/ApiKeys';
+import { AiProvider } from '@/components/settings/AiProvider';
 import { PageLayout } from '@/components/layout/PageLayout';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { fetchSettings, fetchFxRates, fetchSaxoStatus } from '@/api/settings';
@@ -166,6 +167,8 @@ function ApiKeysTab() {
       </div>
 
       <ApiKeys />
+
+      <AiProvider />
 
       {/* Exchange rates */}
       <FxRatesSection />

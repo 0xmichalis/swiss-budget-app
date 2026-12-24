@@ -168,7 +168,7 @@ describe('ChatGPT plan', () => {
     expect(await isAvailable()).toBe(true);
     expect(modelSettings()).toEqual({ aiProvider: 'chatgpt', aiModel: 'test-gpt', aiEnabled: true });
     expect(await generate('Test')).toBe('OK');
-    expect(askChatGpt).toHaveBeenCalledWith(expect.objectContaining({ user: 'Test' }));
+    expect(askChatGpt).toHaveBeenCalledWith(expect.objectContaining({ model: 'test-gpt', user: 'Test' }));
     expect(axios.get).not.toHaveBeenCalled();
     expect(axios.post).not.toHaveBeenCalled();
   });

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { askChatGpt, askChatGptForJson, chatGptReady } from './chatgpt.client.js';
+import { askChatGpt, askChatGptForJson, chatGptLoginCommand, chatGptModels, chatGptReady } from './chatgpt.client.js';
 
 const FAKE = `#!${process.execPath}
 const fs = require('node:fs');
@@ -16,6 +16,10 @@ if (args[0] === 'login') {
   console.error(plan.status);
   process.exit(plan.status.startsWith('Logged in') ? 0 : 1);
 }
+if (args[0] === 'debug') {
+  process.stdout.write(plan.models);
+  process.exit(0);
+}
 const read = (file) => fs.readFileSync(file, 'utf8');
 const setting = args.find((a) => a.startsWith('model_instructions_file='));
 const schema = args.indexOf('--output-schema');
@@ -25,14 +29,14 @@ fs.writeFileSync(path.join(dir, 'call.json'), JSON.stringify({
   schema: schema < 0 ? null : JSON.parse(read(args[schema + 1])),
 }));
 if (plan.hang) setInterval(() => {}, 1000);
-else if (plan.flood) process.stdout.write('x'.repeat(2 * 1024 * 1024));
+else if (plan.flood) process.stdout.write('x'.repeat(5 * 1024 * 1024));
 else for (const event of plan.events) console.log(typeof event === 'string' ? event : JSON.stringify(event));
 `;
 
 const DONE = { type: 'turn.completed', usage: {} };
 const says = (text: string) => ({ type: 'item.completed', item: { type: 'agent_message', text } });
 const failed = (message: string) => ({ type: 'turn.failed', error: { message } });
-const request = { system: 'Private rules', user: 'Private question', effort: 'low' as const, timeoutMs: 10_000 };
+const request = { model: 'test-gpt', system: 'Private rules', user: 'Private question', effort: 'low' as const, timeoutMs: 10_000 };
 
 let dir: string;
 const plan = (p: Record<string, unknown>) => writeFileSync(join(dir, 'plan.json'), JSON.stringify({ status: 'Logged in using ChatGPT', events: [says('Hi'), DONE], ...p }));
@@ -44,7 +48,6 @@ beforeEach(() => {
   writeFileSync(bin, FAKE);
   chmodSync(bin, 0o755);
   vi.stubEnv('CODEX_PATH', bin);
-  vi.stubEnv('CHATGPT_MODEL', 'test-gpt');
   vi.stubEnv('DATABASE_PATH', join(dir, 'budget.db'));
   plan({});
 });
@@ -67,6 +70,27 @@ describe('chatGptReady', () => {
     vi.stubEnv('CODEX_PATH', join(dir, 'missing'));
     expect(await chatGptReady()).toBe(false);
   });
+});
+
+describe('chatGptModels', () => {
+  const model = (slug: string, priority: number, visibility = 'list') => ({ slug, display_name: slug.toUpperCase(), visibility, priority });
+
+  it('lists the offered models, best first', async () => {
+    plan({ models: JSON.stringify({ models: [model('b', 2), model('hidden', 0, 'hide'), model('a', 1)] }) });
+    expect(await chatGptModels()).toEqual([{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }]);
+  });
+
+  it.each(['', 'unknown command', '{"models":[{"slug":1}]}'])('is empty for unexpected output (%s)', async (models) => {
+    plan({ models });
+    expect(await chatGptModels()).toEqual([]);
+  });
+});
+
+it('quotes the sign-in command for a shell', () => {
+  vi.stubEnv('CODEX_PATH', 'codex');
+  vi.stubEnv('DATABASE_PATH', "/data/it's mine/budget.db");
+  const home = `'/data/it'\\''s mine/codex'`;
+  expect(chatGptLoginCommand()).toBe(`mkdir -p ${home} && CODEX_HOME=${home} 'codex' login`);
 });
 
 describe('askChatGpt', () => {
@@ -124,7 +148,7 @@ describe('askChatGpt', () => {
 
 describe('askChatGptForJson', () => {
   const schema = z.object({ score: z.number().min(0).max(10) });
-  const ask = () => askChatGptForJson({ system: 'Rules', user: 'Rate', schema });
+  const ask = () => askChatGptForJson({ model: 'test-gpt', system: 'Rules', user: 'Rate', schema });
 
   it('asks for the schema and returns the checked answer', async () => {
     plan({ events: [says('{"score":7}'), DONE] });

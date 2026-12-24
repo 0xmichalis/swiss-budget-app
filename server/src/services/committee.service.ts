@@ -10,6 +10,7 @@ import * as schema from '../db/schema.js';
 import { anthropicEnabled, askForJson } from '../external/anthropic.client.js';
 import { askChatGptForJson, chatGptReady } from '../external/chatgpt.client.js';
 import { AppError } from '../middleware/error-handler.js';
+import { aiSettings } from './ai-settings.service.js';
 import { getHoldings } from './investment.service.js';
 import { decide, isDisputed, loadPolicy, loadRoles, ratingSchema, rulesHash, type Action, type Policy, type Rating, type Role } from './committee-rules.js';
 
@@ -98,10 +99,12 @@ function toVerdict(rows: RatingRow[], roles: Role[], currentHash: string, now: n
 
 /** The chosen provider only: a failed call is never repeated with the other one. */
 function provider() {
-  const { COMMITTEE_PROVIDER: name, COMMITTEE_MODEL, CHATGPT_MODEL } = config();
+  const { committeeProvider: name, chatGptModel } = aiSettings();
+  // The model is fixed here, so a change in Settings does not reach a rating that is already running.
+  const askChatGpt: typeof askForJson = (req) => askChatGptForJson({ ...req, model: chatGptModel });
   return name === 'chatgpt'
-    ? { name, model: CHATGPT_MODEL, isReady: chatGptReady, ask: askChatGptForJson, setup: 'Sign in to ChatGPT to use the committee. See the README.' }
-    : { name, model: COMMITTEE_MODEL, isReady: async () => anthropicEnabled(), ask: askForJson, setup: 'Add an Anthropic key under API Keys in Settings to use the committee.' };
+    ? { name, model: chatGptModel, isReady: chatGptReady, ask: askChatGpt, setup: 'Sign in to ChatGPT to use the committee. Settings has the command.' }
+    : { name, model: config().COMMITTEE_MODEL, isReady: async () => anthropicEnabled(), ask: askForJson, setup: 'Add an Anthropic key under API Keys in Settings to use the committee.' };
 }
 
 export async function getCommittee(now = Date.now()) {

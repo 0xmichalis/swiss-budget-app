@@ -220,22 +220,14 @@ that provider and requires both fields. The app never retries a failed request w
 Budget AI and the committee can each use a ChatGPT plan instead of an API key. Calls count towards the plan's Codex limits.
 
 1. Install the [Codex CLI](https://learn.chatgpt.com/docs/non-interactive-mode) on the machine that runs the server.
-2. Sign in from the repository root. The login belongs to this app and is separate from your own Codex login. If your database
-   is elsewhere, use a `codex` folder next to it.
+2. For the committee, choose **ChatGPT plan** under **Settings → API Keys → Committee AI**. For budget AI, set
+   `BUDGET_AI_PROVIDER=chatgpt` in `.env` and restart the app server.
+3. Settings then shows a sign-in command. Run it in a terminal on that machine and reload the page. The login belongs to this
+   app and is separate from your own Codex login.
 
-   ```sh
-   mkdir -p server/data/codex && CODEX_HOME="$PWD/server/data/codex" codex login
-   ```
-
-3. Set one or both of these in `.env` and restart the app server.
-
-   ```dotenv
-   BUDGET_AI_PROVIDER=chatgpt
-   COMMITTEE_PROVIDER=chatgpt
-   ```
-
-`CHATGPT_MODEL` picks the model for both. Set `CODEX_PATH` to the full path if the server does not find `codex`.
-The Docker image does not include the CLI.
+Settings also has the model, which both use. Changes apply at once and are stored in `ai-settings.json` next to the database.
+`COMMITTEE_PROVIDER` and `CHATGPT_MODEL` in the environment win over them. Set `CODEX_PATH` to the full path if the server
+does not find `codex`. The Docker image does not include the CLI.
 
 Codex is a coding agent, so the app runs it without a shell, web search or your own Codex instructions. The app ignores
 OpenAI API keys, refuses a login that uses one, and never retries with another provider. Budget AI can take several
