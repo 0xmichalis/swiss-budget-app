@@ -151,6 +151,11 @@ a section or field changes nothing, and the message says what to fix. Without an
 and cash at face value. Portfolio marks both, as well as futures and CFDs, which count as 0 because their reported value
 is the size of the contract.
 
+**Refresh Prices** looks up the ticker of each holding by ISIN on Yahoo, then by the IBKR symbol for US securities, then on
+Finnhub, and stores it if its price is within
+20% of the broker's. It also runs after an IBKR sync and when you open the page with old prices. Holdings
+without a match keep the **Map** badge, where you can enter a ticker yourself.
+
 ## Portfolio committee
 
 Four AI roles rate a holding: Quality and value, Growth, Skeptic, and Portfolio risk. A fifth, the Chair, reads their

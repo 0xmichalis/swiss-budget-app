@@ -97,7 +97,8 @@ export function useRefreshPrices() {
   return useMutation({
     mutationFn: refreshPrices,
     onSuccess: () => {
-      // Invalidate holdings so the table refreshes with new prices
+      // A refresh also maps missing tickers
+      qc.invalidateQueries({ queryKey: investmentKeys.isinMappings() });
       qc.invalidateQueries({ queryKey: investmentKeys.holdings() });
     },
   });

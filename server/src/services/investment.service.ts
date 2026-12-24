@@ -1,7 +1,7 @@
 import { db } from '../db/connection.js';
 import * as schema from '../db/schema.js';
 import { eq, desc, and, gte, inArray, sql } from 'drizzle-orm';
-import { finnhubClient } from '../external/finnhub.client.js';
+import { finnhubClient, type StockQuote } from '../external/finnhub.client.js';
 import { yahooClient } from '../external/yahoo.client.js';
 import type { YuhHolding } from '../parsers/yuh-pdf.js';
 import { logger } from '../utils/logger.js';
@@ -17,6 +17,9 @@ export interface CashAccountUpdate {
 
 /** 15 minutes in milliseconds */
 const PRICE_FRESHNESS_MS = 15 * 60 * 1000;
+
+/** Furthest a ticker's price may be from the broker's and still count as the same security. */
+const MAX_PRICE_GAP = 0.2;
 
 /** 7-day candle default window */
 const DEFAULT_CANDLE_DAYS = 7;
@@ -427,8 +430,9 @@ export async function getHoldings(): Promise<HoldingWithPrice[]> {
 // Price refresh
 // ---------------------------------------------------------------------------
 
-/** Refresh prices for all holdings that have a mapped ticker. */
+/** Find missing tickers, then refresh prices for all holdings that have one. */
 export async function refreshPrices(): Promise<{ refreshed: number; errors: string[] }> {
+  await mapMissingTickers();
   const mappings = await db.select().from(schema.isinTickerMap);
   const errors: string[] = [];
   let refreshed = 0;
@@ -452,7 +456,10 @@ export async function refreshPrices(): Promise<{ refreshed: number; errors: stri
  */
 export async function refreshQuote(ticker: string): Promise<typeof schema.priceCache.$inferSelect | null> {
   const quote = (await finnhubClient.getQuote(ticker)) ?? (await yahooClient.getQuote(ticker));
-  if (!quote) return null;
+  return quote ? saveQuote(ticker, quote) : null;
+}
+
+async function saveQuote(ticker: string, quote: StockQuote): Promise<typeof schema.priceCache.$inferSelect | null> {
   const row = {
     currentPrice: quote.currentPrice,
     previousClose: quote.previousClose,
@@ -477,6 +484,51 @@ export async function refreshQuote(ticker: string): Promise<typeof schema.priceC
 // ---------------------------------------------------------------------------
 // ISIN resolution
 // ---------------------------------------------------------------------------
+
+/**
+ * The symbol IBKR puts at the end of a holding's name, for US securities only: there it is the
+ * ticker, with a space before the share class (`BRK B`). Elsewhere it lacks the exchange.
+ */
+function usTicker(isin: string, name: string): string | null {
+  if (!isin.startsWith('US')) return null;
+  return /^IBKR .*\(([A-Z]{1,6}(?: [A-Z])?)\)$/.exec(name)?.[1]?.replace(' ', '-') ?? null;
+}
+
+/**
+ * Map current holdings that have an ISIN but no ticker. An ISIN trades on several exchanges, so a
+ * ticker is only stored when its price agrees with the broker's. The rest stay for manual mapping.
+ */
+async function mapMissingTickers(): Promise<void> {
+  const mapped = new Set((await getISINMappings()).map((m) => m.isin));
+  const missing = new Map<string, { name: string; price: number; currency: string }>();
+  for (const h of await currentHoldings()) {
+    if (!h.isin || mapped.has(h.isin) || !h.marketPrice || h.marketPrice <= 0) continue;
+    missing.set(h.isin, { name: h.securityName, price: h.marketPrice, currency: h.currency });
+  }
+
+  for (const [isin, holding] of missing) {
+    try {
+      const ticker = (await yahooClient.findTicker(isin)) ?? usTicker(isin, holding.name) ?? (await finnhubClient.resolveISIN(isin))?.ticker;
+      const quote = ticker ? await yahooClient.getQuote(ticker) : null;
+      if (!ticker || !quote?.currency) continue;
+      const rate = await getRate(new Date().toISOString(), quote.currency, holding.currency).catch(() => null);
+      if (rate === null || Math.abs((quote.currentPrice * rate) / holding.price - 1) > MAX_PRICE_GAP) {
+        logger.warn({ isin, ticker }, 'Ticker price does not match the broker price; not mapped');
+        continue;
+      }
+      // Saved with its currency, which Finnhub's later quotes for the same ticker lack.
+      await saveQuote(ticker, quote);
+      // A ticker the user set in the meantime wins.
+      await db.insert(schema.isinTickerMap)
+        .values({ isin, ticker, securityName: holding.name, resolvedBy: 'auto' })
+        .onConflictDoNothing();
+    } catch (err) {
+      // Yahoo is down or limiting requests: more lookups would only add timeouts.
+      logger.warn({ err }, 'Ticker lookup failed; remaining holdings are tried at the next refresh');
+      return;
+    }
+  }
+}
 
 /** Resolve an ISIN to a ticker — checks local DB first, then calls Finnhub. */
 export async function resolveISIN(isin: string): Promise<ISINMapping | null> {

@@ -68,12 +68,13 @@ export default function Investments() {
 
   // Nothing refreshes prices in the background, so opening the page could show old quotes. Refresh once on open when they are stale.
   const autoRefreshed = useRef(false);
-  const hasPricedHoldings = (holdings ?? []).some((h) => h.ticker);
+  // An ISIN is enough: the refresh looks up its ticker.
+  const canBePriced = (holdings ?? []).some((h) => h.ticker || h.isin);
   useEffect(() => {
-    if (autoRefreshed.current || isLoading || !hasPricedHoldings || !pricesStale) return;
+    if (autoRefreshed.current || isLoading || !canBePriced || !pricesStale) return;
     autoRefreshed.current = true;
     refreshPrices();
-  }, [isLoading, hasPricedHoldings, pricesStale, refreshPrices]);
+  }, [isLoading, canBePriced, pricesStale, refreshPrices]);
 
   function handlePdfFileChange(provider: InvestmentPdfProvider, e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -133,7 +134,7 @@ export default function Investments() {
         {isPreviewing ? 'Checking...' : 'Saxo PDF'}
       </Button>
       {ibkr?.configured && (
-        <Button variant="outline" onClick={() => ibkrSync.mutate()} disabled={ibkrSync.isPending}>
+        <Button variant="outline" onClick={() => ibkrSync.mutate(undefined, { onSuccess: () => refreshPrices() })} disabled={ibkrSync.isPending}>
           <RefreshCw size={14} className={ibkrSync.isPending ? 'animate-spin' : ''} />
           {ibkrSync.isPending ? 'Syncing IBKR...' : 'Sync IBKR'}
         </Button>
