@@ -3,7 +3,15 @@ import request from 'supertest';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const saxo = vi.hoisted(() => ({ exchangeCode: vi.fn(), sync: vi.fn(), verify: vi.fn() }));
+const { SaxoTokenError } = vi.hoisted(() => ({
+  SaxoTokenError: class extends Error {
+    constructor(readonly status: number | null, message: string) {
+      super(message);
+    }
+  },
+}));
 vi.mock('../external/saxo.client.js', () => ({
+  SaxoTokenError,
   saxoClient: {
     isConfigured: () => true,
     buildAuthorizationUrl: (state: string) => `https://test.invalid/consent?state=${state}`,
@@ -16,11 +24,13 @@ vi.mock('../services/saxo.service.js', () => ({
 }));
 
 let app: express.Express;
+let warn: ReturnType<typeof vi.fn>;
 beforeEach(async () => {
   vi.resetModules();
   vi.stubEnv('SAXO_REDIRECT_URI', 'http://localhost:3001/api/saxo/callback');
   vi.stubEnv('SAXO_ENVIRONMENT', 'live');
   const router = (await import('./saxo.js')).default;
+  warn = vi.spyOn((await import('../utils/logger.js')).logger, 'warn').mockImplementation(() => undefined) as never;
   const { errorHandler } = await import('../middleware/error-handler.js');
   app = express().use('/api/saxo', router).use(errorHandler);
 });
@@ -92,9 +102,34 @@ it('keeps upstream details out of denial, exchange and sync messages', async () 
   saxo.exchangeCode.mockRejectedValueOnce(new Error(marker));
   const result = await callback(failed.state).set('Cookie', failed.cookie).expect(502);
   expect(result.text).not.toContain(marker);
+  expect(result.body.error.message).toBe('Could not connect to Saxo. Start again at /api/saxo/connect');
   const connected = await connect();
   saxo.sync.mockRejectedValueOnce(new Error(marker));
   const summary = await callback(connected.state).set('Cookie', connected.cookie).expect(200);
   expect(summary.text).toContain('sync failed');
   expect(summary.text).not.toContain(marker);
+});
+
+it('names Saxo\'s status for a refused exchange and logs the cause', async () => {
+  const marker = 'private-test-marker';
+  const refused = await connect();
+  const cause = new SaxoTokenError(401, marker);
+  saxo.exchangeCode.mockRejectedValueOnce(cause);
+  const result = await callback(refused.state).set('Cookie', refused.cookie).expect(502);
+  expect(result.body.error).toEqual({
+    code: 'SAXO_AUTH_FAILED',
+    message: 'Saxo answered the sign-in with HTTP 401. Check SAXO_APP_KEY and SAXO_APP_SECRET, then start again at /api/saxo/connect',
+  });
+  expect(result.text).not.toContain(marker);
+  expect(warn).toHaveBeenCalledWith({ err: cause }, 'Saxo code exchange failed');
+
+  const unavailable = await connect();
+  saxo.exchangeCode.mockRejectedValueOnce(new SaxoTokenError(503, marker));
+  const outage = await callback(unavailable.state).set('Cookie', unavailable.cookie).expect(502);
+  expect(outage.body.error.message).toBe('Saxo answered the sign-in with HTTP 503. Start again at /api/saxo/connect');
+
+  const unanswered = await connect();
+  saxo.exchangeCode.mockRejectedValueOnce(new SaxoTokenError(null, marker));
+  const silent = await callback(unanswered.state).set('Cookie', unanswered.cookie).expect(502);
+  expect(silent.body.error.message).toBe('Could not connect to Saxo. Start again at /api/saxo/connect');
 });

@@ -86,6 +86,30 @@ export class SaxoNotConnectedError extends Error {
   }
 }
 
+/** Saxo answers token failures with a whole HTML page; its title is the useful part. */
+const TOKEN_ERROR_BODY_SCAN = 4096;
+const TOKEN_ERROR_DETAIL_MAX = 200;
+
+/** A failed POST to Saxo's token endpoint. */
+export class SaxoTokenError extends Error {
+  /** Saxo's HTTP status, or null when no response arrived. */
+  readonly status: number | null;
+
+  constructor(status: number | null, detail: string) {
+    super(`Saxo token request failed: ${status ?? 'no response'} ${detail}`);
+    this.name = 'SaxoTokenError';
+    this.status = status;
+  }
+}
+
+function tokenErrorDetail(data: unknown): string {
+  const text =
+    typeof data === 'string'
+      ? (/<title>([^<]*)<\/title>/i.exec(data.slice(0, TOKEN_ERROR_BODY_SCAN))?.[1] ?? data)
+      : JSON.stringify(data ?? {});
+  return text.slice(0, TOKEN_ERROR_BODY_SCAN).replace(/\s+/g, ' ').trim().slice(0, TOKEN_ERROR_DETAIL_MAX);
+}
+
 class SaxoClient {
   private http: AxiosInstance;
   /** Serialises refreshes so a rotated token is never used by two callers. */
@@ -156,12 +180,10 @@ class SaxoClient {
       });
       token = data;
     } catch (err) {
-      const detail =
-        err instanceof AxiosError
-          ? `${err.response?.status} ${JSON.stringify(err.response?.data ?? {})}`
-          : String(err);
-      // eslint-disable-next-line preserve-caught-error -- the original error contains the app secret.
-      throw new Error(`Saxo token request failed: ${redactText(detail)}`);
+      // Not chained as the cause: the request inside carries the app secret.
+      if (!(err instanceof AxiosError)) throw new SaxoTokenError(null, redactText(String(err)));
+      const { response } = err;
+      throw new SaxoTokenError(response?.status ?? null, redactText(response ? tokenErrorDetail(response.data) : err.message));
     }
     const now = loadSaxoConfig();
     if (now?.appKey !== cfg.appKey || now.appSecret !== cfg.appSecret) {

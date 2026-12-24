@@ -7,7 +7,7 @@
  */
 import { Router } from 'express';
 import { randomBytes } from 'crypto';
-import { saxoClient, SaxoNotConnectedError } from '../external/saxo.client.js';
+import { saxoClient, SaxoNotConnectedError, SaxoTokenError } from '../external/saxo.client.js';
 import {
   syncSaxoPortfolio,
   diffSaxoAgainstStored,
@@ -49,6 +49,15 @@ function consumeState(state: string, cookies: string | undefined): boolean {
   if (!cookies?.split(';').some((c) => c.trim() === `${COOKIE}=${pending.nonce}`)) return false;
   pendingStates.delete(state);
   return true;
+}
+
+/** Names Saxo's status but never its response body, which the log keeps. */
+function exchangeFailedMessage(err: unknown): string {
+  const status = err instanceof SaxoTokenError ? err.status : null;
+  if (status === null) return 'Could not connect to Saxo. Start again at /api/saxo/connect';
+  // Saxo answers a wrong key or secret and an unusable code with the same 401 page.
+  const hint = status < 500 ? ' Check SAXO_APP_KEY and SAXO_APP_SECRET, then start' : ' Start';
+  return `Saxo answered the sign-in with HTTP ${status}.${hint} again at /api/saxo/connect`;
 }
 
 /** Provider data is displayed only in text nodes. */
@@ -101,8 +110,9 @@ router.get('/callback', async (req, res, next) => {
     }
     try {
       await saxoClient.exchangeCode(code);
-    } catch {
-      throw new AppError('SAXO_AUTH_FAILED', 'Could not connect to Saxo. Start again at /api/saxo/connect', 502);
+    } catch (err) {
+      logger.warn({ err }, 'Saxo code exchange failed');
+      throw new AppError('SAXO_AUTH_FAILED', exchangeFailedMessage(err), 502);
     }
 
     // Saxo tokens expire within the hour, so this browser visit *is* the sync
