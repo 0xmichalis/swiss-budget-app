@@ -155,7 +155,13 @@ describe('OpenAI-compatible models', () => {
 
   it('supports history without model discovery and keeps credentials server-side', async () => {
     const get = vi.spyOn(axios, 'get').mockRejectedValue(new Error('Model listing unavailable'));
-    const post = vi.spyOn(axios, 'post').mockResolvedValue(completion('30%'));
+    const post = vi.spyOn(axios, 'post').mockResolvedValue(completion('{"picks":[1]}'));
+    const row = { source: 'zkb', currency: 'CHF', date: '2026-06-02' };
+    db.insert(schema.transactions).values([
+      { ...row, description: 'Salary', amount: 5000, transactionType: 'income' },
+      { ...row, description: 'Rent', category: 'Housing', amount: -1780, transactionType: 'spending' },
+      { ...row, description: 'Other', amount: -1720, transactionType: 'spending' },
+    ]).run();
     const settings = await request(app).get('/api/settings').expect(200);
     expect(settings.body.data.features).toMatchObject({
       aiProvider: 'openai-compatible', aiModel: 'test-chat', aiEnabled: true,
@@ -167,29 +173,27 @@ describe('OpenAI-compatible models', () => {
     const history = [{ role: 'user', content: 'Spending?' }, { role: 'assistant', content: 'CHF 3,500' }];
     const question = 'What percentage was left?';
     const res = await request(app).post('/api/reports/2026/6/chat').send({ history, question }).expect(200);
-    expect(res.body.data.answer).toBe('30%');
+    expect(res.body.data.answer).toContain('30.0% of income');
+    expect(res.body.data.answer).toContain('70.0% of income');
     expect(get).toHaveBeenCalledTimes(1);
     expect(post).toHaveBeenCalledWith('/chat/completions', expect.objectContaining({
       messages: [
-        { role: 'system', content: expect.stringContaining('Savings rate') },
+        { role: 'system', content: expect.stringContaining('50.9% of spending, 35.6% of income') },
         ...history,
         { role: 'user', content: question },
       ],
       max_completion_tokens: 512,
+      response_format: expect.objectContaining({ type: 'json_schema' }),
     }), expect.anything());
   });
 
-  it('keeps leading numbers in commentary while stripping list markers', async () => {
-    const lines = [
-      '30% of your income went to housing.',
-      '2.5% of your income went to transport.',
-      '3 purchases account for most of your spending.',
-      'Your savings grew this month.',
-    ];
-    const content = [lines[0], lines[1], `1) ${lines[2]}`, `- ${lines[3]}`].join('\n');
-    vi.spyOn(axios, 'post').mockResolvedValue(completion(content));
+  it('discards unverified financial prose even when it resembles complete commentary', async () => {
+    const text = '30% of your income went to housing.\n2.5% went to transport.\nYour savings grew this month.';
+    vi.spyOn(axios, 'post').mockResolvedValue(completion(text));
     const res = await request(app).get('/api/reports/2026/6').expect(200);
-    expect(res.body.data.commentary).toEqual(lines);
+    expect(res.body.data.commentary.join(' ')).toContain('savings rate unavailable');
+    expect(res.text).not.toContain('housing');
+    expect(res.text).not.toContain('transport');
   });
 
   it('retries after a failed health assessment and caches the model result', async () => {

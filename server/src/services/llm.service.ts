@@ -10,7 +10,7 @@ const DISCOVERY_MS = 5_000;
 // Allow room for model catalogues while bounding buffered, decompressed responses.
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 
-type ChatOptions = { temperature?: number; maxTokens?: number };
+type ChatOptions = { temperature?: number; maxTokens?: number; responseSchema?: Record<string, unknown> };
 type Message = { role: 'system' | 'user' | 'assistant'; content: string };
 
 function endpoint() {
@@ -57,6 +57,7 @@ export async function chat(messages: Message[], options?: ChatOptions): Promise<
   if (!request) return null;
 
   const maxTokens = options?.maxTokens ?? 1024;
+  const schema = options?.responseSchema;
   const common = { model, messages, stream: false };
   const http = { ...request, timeout: TIMEOUT_MS, signal: AbortSignal.timeout(TIMEOUT_MS) };
   try {
@@ -64,14 +65,20 @@ export async function chat(messages: Message[], options?: ChatOptions): Promise<
     if (provider === 'openai-compatible') {
       const { data } = await axios.post<{ choices?: { message?: { content?: unknown } }[] }>(
         '/chat/completions',
-        { ...common, max_completion_tokens: maxTokens },
+        {
+          ...common, max_completion_tokens: maxTokens,
+          ...(schema && { response_format: { type: 'json_schema', json_schema: { name: 'selection', strict: true, schema } } }),
+        },
         http,
       );
       content = data.choices?.[0]?.message?.content;
     } else {
       const { data } = await axios.post<{ message?: { content?: unknown } }>(
         '/api/chat',
-        { ...common, think: false, options: { temperature: options?.temperature ?? 0.3, num_predict: maxTokens } },
+        {
+          ...common, think: false, ...(schema && { format: schema }),
+          options: { temperature: options?.temperature ?? 0.3, num_predict: maxTokens },
+        },
         http,
       );
       content = data.message?.content;

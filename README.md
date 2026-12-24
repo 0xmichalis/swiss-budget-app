@@ -122,6 +122,12 @@ transactions via `POST /api/ai/categorize` and `POST /api/ai/categorize-batch` w
 The app's auto-categorise button uses only rules and merchant history. Budget AI is off by default.
 The portfolio committee uses its own Anthropic configuration.
 
+For monthly reports and report chat, the server calculates amounts, comparisons and both category shares
+(of spending and of income). A dash indicates a missing or non-positive denominator. The model ranks
+server-written statements and suggestions using structured output. Its own prose is never displayed in
+these two views. A provider that cannot return a valid selection gets the same rule-based fallback as
+an offline model. Questions outside the report's available facts may go unanswered.
+
 For a local OpenAI-compatible server running on port 8080 with the model alias `qwen4`, set these
 values in `.env` and restart the app server.
 
