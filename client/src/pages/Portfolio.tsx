@@ -170,13 +170,13 @@ function ClassSection({ assetClass, items, subtotal, totalAssets, hideDust }: {
                     {item.price != null ? formatCurrency(item.price, item.currency) : '—'}
                   </td>
                   <td className={cn('px-3 py-2.5 text-right font-medium tabular-nums', item.valueChf < 0 ? 'text-rose-700' : 'text-stone-900')}>
-                    {formatCurrency(item.valueChf)}
+                    {item.unpriced ? <span className="text-amber-600">Unpriced</span> : formatCurrency(item.valueChf)}
                     {item.currency !== 'CHF' && item.valueOriginal != null && (
                       <div className="text-[11px] font-normal text-stone-400">{formatCurrency(item.valueOriginal, item.currency)}</div>
                     )}
                   </td>
                   <td className="px-3 py-2.5 text-right tabular-nums text-stone-400">
-                    {!isLiability && totalAssets > 0 ? `${((item.valueChf / totalAssets) * 100).toFixed(1)}%` : ''}
+                    {!isLiability && !item.unpriced && totalAssets > 0 ? `${((item.valueChf / totalAssets) * 100).toFixed(1)}%` : ''}
                   </td>
                   <td className="px-5 py-2.5 text-right text-xs"><AsOf date={item.asOf} /></td>
                 </tr>
@@ -222,8 +222,8 @@ export default function Portfolio() {
       const results = await syncAll.mutateAsync();
       const failed = results.filter((r) => !r.ok);
       setSyncStatus(failed.length === 0
-        ? { tone: 'ok', text: `Synced ${results.length} wallets` }
-        : { tone: 'warn', text: `Synced ${results.length - failed.length}/${results.length} wallets — ${failed.map((f) => f.label ?? `#${f.id}`).join(', ')} kept their last values. ${[...new Set(failed.map((f) => f.error))].join(' ')}` });
+        ? { tone: 'ok', text: `Synced ${results.length} ${results.length === 1 ? 'source' : 'sources'}` }
+        : { tone: 'warn', text: `Synced ${results.length - failed.length}/${results.length} sources — ${failed.map((f) => f.label ?? `#${f.id}`).join(', ')} kept their last values. ${[...new Set(failed.map((f) => f.error))].join(' ')}` });
     } catch {
       setSyncStatus({ tone: 'warn', text: 'Crypto sync failed — last synced values kept' });
     }
@@ -238,7 +238,7 @@ export default function Portfolio() {
       actions={
         <Button variant="outline" onClick={handleSyncCrypto} disabled={syncAll.isPending}>
           <RefreshCw className={cn('size-4', syncAll.isPending && 'animate-spin')} />
-          {syncAll.isPending ? 'Syncing wallets…' : 'Sync crypto'}
+          {syncAll.isPending ? 'Syncing crypto…' : 'Sync crypto'}
         </Button>
       }
     >

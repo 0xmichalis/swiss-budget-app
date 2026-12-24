@@ -41,6 +41,11 @@ describe('findLatestUsableMonth with today', () => {
 });
 
 describe('buildAttentionItems', () => {
+  it('names assets that net worth leaves out for lack of a price', () => {
+    const items = buildAttentionItems({ ...base, netWorth: { unpricedAssets: ['ABC', 'XYZ.S'] } as NetWorthSummary, monthly: month(10) });
+    expect(items[0]).toMatchObject({ tone: 'warning', detail: expect.stringContaining('ABC, XYZ.S') });
+  });
+
   it('praises a 30%+ savings month', () => {
     const items = buildAttentionItems({ ...base, monthly: month(10, { savingsRate: 35, totalSaved: 3000 }) });
     expect(items[0]).toMatchObject({ title: 'Savings engine is strong', tone: 'positive' });

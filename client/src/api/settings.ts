@@ -6,6 +6,7 @@ export interface AppSettings {
   baseCurrency: string;
   features: {
     zerionEnabled: boolean;
+    krakenEnabled: boolean;
     finnhubEnabled: boolean;
     ollamaEnabled: boolean;
     aiProvider: 'ollama' | 'openai-compatible';

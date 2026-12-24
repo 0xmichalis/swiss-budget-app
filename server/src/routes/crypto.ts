@@ -10,6 +10,7 @@ import {
   getPortfolio,
   getWalletPositions,
 } from '../services/crypto.service.js';
+import { deleteKraken, getKraken, syncKraken } from '../services/kraken.service.js';
 
 const router = Router();
 
@@ -73,6 +74,19 @@ router.get('/wallets/:id/positions', async (req, res, next) => {
   } catch (err) {
     next(err);
   }
+});
+
+router.get('/kraken', (_req, res) => {
+  res.json({ success: true, data: getKraken() });
+});
+
+router.post('/kraken/sync', async (_req, res) => {
+  res.json({ success: true, data: await syncKraken() });
+});
+
+router.delete('/kraken', async (_req, res) => {
+  await deleteKraken();
+  res.json({ success: true, data: { success: true } });
 });
 
 router.get('/portfolio', async (_req, res, next) => {

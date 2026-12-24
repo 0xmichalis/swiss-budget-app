@@ -168,6 +168,29 @@ export const cryptoPositions = sqliteTable('crypto_positions', {
   index('idx_crypto_positions_wallet').on(table.walletId),
 ]);
 
+/** An exchange read through its API. Unlike a wallet it has no address. */
+export const exchangeAccounts = sqliteTable('exchange_accounts', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  exchange: text('exchange').notNull().unique(),
+  lastSynced: text('last_synced').notNull(),
+});
+
+/** Balances of the last successful sync. */
+export const exchangeBalances = sqliteTable('exchange_balances', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  accountId: integer('account_id').references(() => exchangeAccounts.id).notNull(),
+  /** The exchange's own code, such as XBT.F; `symbol` is the underlying asset. */
+  asset: text('asset').notNull(),
+  symbol: text('symbol').notNull(),
+  kind: text('kind', { enum: ['crypto', 'cash'] }).notNull(),
+  quantity: real('quantity').notNull(),
+  /** Null when no price was found. */
+  priceChf: real('price_chf'),
+  valueChf: real('value_chf'),
+}, (table) => [
+  uniqueIndex('idx_exchange_balances_unique').on(table.accountId, table.asset),
+]);
+
 export const monthlySummaries = sqliteTable('monthly_summaries', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   year: integer('year').notNull(),

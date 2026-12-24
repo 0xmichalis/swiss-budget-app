@@ -112,6 +112,7 @@ describe('calculateNetWorth', () => {
       // Mortgage is not a liability here; it is netted into propertyEquity.
       totalLiabilities: 1200,
       netWorth: 247450,
+      unpricedAssets: [],
     });
   });
 

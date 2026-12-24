@@ -14,6 +14,8 @@ export interface NetWorthSummary {
   totalAssets: number;
   totalLiabilities: number;
   netWorth: number;
+  /** Held on an exchange but without a price, so missing from every total above. */
+  unpricedAssets: string[];
 }
 
 export interface NetWorthSnapshot {
@@ -112,6 +114,8 @@ export interface PortfolioItem {
   asOf: string | null;
   changePercent: number | null;
   note: string | null;
+  /** No price was found, so the item is not in the totals. */
+  unpriced?: boolean;
 }
 
 export interface PortfolioOverview {

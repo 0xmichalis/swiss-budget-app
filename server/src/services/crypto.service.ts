@@ -4,6 +4,8 @@ import { eq, gt } from 'drizzle-orm';
 import { AppError } from '../middleware/error-handler.js';
 import { logger } from '../utils/logger.js';
 import { getPortfolio as fetchZerionPortfolio, getPositions as fetchZerionPositions } from '../external/zerion.client.js';
+import { isKrakenConfigured } from '../external/kraken.client.js';
+import { getKraken, sumBalances, syncKraken } from './kraken.service.js';
 
 export interface AddWalletData {
   address: string;
@@ -123,16 +125,25 @@ export async function syncWallet(id: number) {
   };
 }
 
-/** Sync every wallet one after another (the Zerion client enforces the rate limit). */
+/** Sync every wallet one after another (the Zerion client enforces the rate limit), then Kraken if it is set up. */
 export async function syncAllWallets() {
   const wallets = await getWallets();
-  const results: Array<{ id: number; label: string | null; ok: boolean; totalValueChf?: number; error?: string }> = [];
+  const results: Array<{ id: number | null; label: string | null; ok: boolean; totalValueChf?: number; error?: string }> = [];
   for (const w of wallets) {
     try {
       const { wallet } = await syncWallet(w.id);
       results.push({ id: w.id, label: w.label, ok: true, totalValueChf: wallet?.totalValueChf ?? 0 });
     } catch (err) {
       results.push({ id: w.id, label: w.label, ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+  if (isKrakenConfigured()) {
+    const kraken = { id: null, label: 'Kraken' };
+    try {
+      const { balances } = await syncKraken();
+      results.push({ ...kraken, ok: true, totalValueChf: sumBalances(balances, 'crypto') });
+    } catch (err) {
+      results.push({ ...kraken, ok: false, error: err instanceof Error ? err.message : String(err) });
     }
   }
   return results;
@@ -159,7 +170,8 @@ export async function getWalletPositions(id: number) {
 
 export async function getPortfolio() {
   const wallets = await getWallets();
-  const totalValueChf = wallets.reduce((sum, w) => sum + (w.totalValueChf ?? 0), 0);
+  const totalValueChf = wallets.reduce((sum, w) => sum + (w.totalValueChf ?? 0), 0)
+    + sumBalances(getKraken().balances, 'crypto');
 
   return {
     wallets,

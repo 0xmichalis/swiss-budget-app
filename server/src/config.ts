@@ -52,6 +52,8 @@ const schema = z.object({
   // ── Market / account data ───────────────────────────────────────────────
   FINNHUB_API_KEY: optionalString,
   ZERION_API_KEY: optionalString,
+  KRAKEN_API_KEY: optionalString,
+  KRAKEN_API_SECRET: optionalString,
   SAXO_APP_KEY: optionalString,
   SAXO_APP_SECRET: optionalString,
   SAXO_ENVIRONMENT: z.enum(['live', 'sim']).default('live'),

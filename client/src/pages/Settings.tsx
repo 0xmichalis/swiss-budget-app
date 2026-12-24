@@ -104,6 +104,7 @@ function ApiKeysTab() {
           {[
             { label: 'Finnhub (price data)', enabled: features?.finnhubEnabled },
             { label: 'Zerion (crypto positions)', enabled: features?.zerionEnabled },
+            { label: 'Kraken (balances)', enabled: features?.krakenEnabled, status: 'Configured' },
             {
               label: features?.aiEnabled && features.aiModel ? `${provider} · ${features.aiModel}` : `${provider} (AI)`,
               enabled: features?.aiEnabled,
@@ -134,7 +135,8 @@ function ApiKeysTab() {
       <div>
         <h2 className="mb-1 text-sm font-semibold text-stone-700">Configure Services</h2>
         <p className="text-xs text-stone-500">
-          Set <code>FINNHUB_API_KEY</code> or <code>ZERION_API_KEY</code> in <code>.env</code> (<code>.env.docker</code>{' '}
+          Set <code>FINNHUB_API_KEY</code>, <code>ZERION_API_KEY</code>, or <code>KRAKEN_API_KEY</code> with{' '}
+          <code>KRAKEN_API_SECRET</code> in <code>.env</code> (<code>.env.docker</code>{' '}
           for Docker). For AI, set <code>OLLAMA_URL</code> or both <code>OPENAI_COMPATIBLE_BASE_URL</code> and{' '}
           <code>OPENAI_COMPATIBLE_MODEL</code>. Restart the server after changing settings.
         </p>

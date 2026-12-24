@@ -15,6 +15,13 @@
       "when": 1797943849237,
       "tag": "0001_committee",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1798124962236,
+      "tag": "0002_exchange_balances",
+      "breakpoints": true
     }
   ]
 }

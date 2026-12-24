@@ -7,6 +7,9 @@ import {
   syncAllWallets,
   fetchPortfolio,
   fetchWalletPositions,
+  fetchKraken,
+  syncKraken,
+  deleteKraken,
   type AddWalletPayload,
 } from '@/api/crypto';
 
@@ -75,3 +78,25 @@ export function useSyncAllWallets() {
     },
   });
 }
+
+export function useKraken() {
+  return useQuery({
+    queryKey: ['crypto', 'kraken'],
+    queryFn: fetchKraken,
+  });
+}
+
+function useKrakenMutation<T>(mutationFn: () => Promise<T>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn,
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['crypto'] });
+      qc.invalidateQueries({ queryKey: ['networth'] });
+      qc.invalidateQueries({ queryKey: ['data-quality', 'freshness'] });
+    },
+  });
+}
+
+export const useSyncKraken = () => useKrakenMutation(syncKraken);
+export const useDeleteKraken = () => useKrakenMutation(deleteKraken);

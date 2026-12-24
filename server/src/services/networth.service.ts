@@ -5,6 +5,7 @@ import { ANNUAL_LIMIT } from './pillar3a.service.js';
 import { convertToChf } from './fx.service.js';
 import { getHoldings, inferHoldingSource } from './investment.service.js';
 import { currentHoldings } from './current-holdings.js';
+import { getKraken, sumBalances } from './kraken.service.js';
 import { today } from '../utils/date.js';
 import { logger } from '../utils/logger.js';
 
@@ -22,6 +23,8 @@ export interface NetWorthSummary {
   totalAssets: number;
   totalLiabilities: number;
   netWorth: number;
+  /** Held on an exchange but without a price, so missing from every total above. */
+  unpricedAssets: string[];
 }
 
 export async function calculateNetWorth(): Promise<NetWorthSummary> {
@@ -49,6 +52,10 @@ export async function calculateNetWorth(): Promise<NetWorthSummary> {
     bankAccountsChf += await balanceInChf(a);
   }
 
+  // Exchange balances were valued in CHF when they were synced
+  const exchange = getKraken().balances;
+  bankAccountsChf += sumBalances(exchange, 'cash');
+
   // Credit card liability: a negative card balance is money owed; a positive one (overpaid)
   // is a credit that reduces the liability — same sign handling as the portfolio overview.
   let creditCardBalance = 0;
@@ -61,7 +68,8 @@ export async function calculateNetWorth(): Promise<NetWorthSummary> {
 
   // Crypto
   const cryptoRows = await db.select().from(schema.cryptoWallets).all();
-  const cryptoChf = cryptoRows.reduce((sum, w) => sum + (w.totalValueChf ?? 0), 0);
+  const cryptoChf = cryptoRows.reduce((sum, w) => sum + (w.totalValueChf ?? 0), 0)
+    + sumBalances(exchange, 'crypto');
 
   // Pillar 3a (exclude accounts flagged as excluded, e.g. partner's)
   const p3aRows = await db.select().from(schema.pillar3a).all();
@@ -101,6 +109,7 @@ export async function calculateNetWorth(): Promise<NetWorthSummary> {
     totalAssets,
     totalLiabilities,
     netWorth,
+    unpricedAssets: exchange.filter((b) => b.valueChf === null).map((b) => b.asset),
   };
 }
 
@@ -283,6 +292,8 @@ export interface PortfolioItem {
   asOf: string | null;
   changePercent: number | null;
   note: string | null;
+  /** No price was found: `valueChf` is 0 only to keep the item out of the totals. */
+  unpriced?: boolean;
 }
 
 export interface PortfolioOverview {
@@ -402,6 +413,29 @@ export async function getPortfolioOverview(): Promise<PortfolioOverview> {
         note: null,
       });
     }
+  }
+
+  // Kraken: coins are crypto, fiat balances are cash
+  const kraken = getKraken();
+  for (const b of kraken.balances) {
+    const isCash = b.kind === 'cash';
+    const unpriced = b.valueChf === null;
+    items.push({
+      id: `exchange-${b.id}`,
+      assetClass: isCash ? 'cash' : 'crypto',
+      name: isCash ? `Kraken ${b.symbol}` : b.symbol,
+      detail: b.asset.includes('.') ? b.asset : null,
+      source: 'Kraken',
+      quantity: isCash ? null : b.quantity,
+      price: isCash ? null : b.priceChf,
+      currency: isCash ? b.symbol : 'CHF',
+      valueOriginal: isCash ? b.quantity : b.valueChf,
+      valueChf: b.valueChf ?? 0,
+      asOf: kraken.lastSynced?.slice(0, 10) ?? null,
+      changePercent: null,
+      note: unpriced ? 'No price found, so it is missing from the totals' : null,
+      unpriced,
+    });
   }
 
   // Pension (Pillar 3a) — excluded accounts (e.g. partner's) left out

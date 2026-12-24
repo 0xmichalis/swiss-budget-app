@@ -13,13 +13,16 @@ import {
   useDeleteWallet,
   useSyncWallet,
   useWalletPositions,
+  useKraken,
+  useSyncKraken,
+  useDeleteKraken,
 } from '@/hooks/useCrypto';
 import { formatCurrency } from '@/utils/formatCurrency';
 import { formatDate } from '@/utils/formatDate';
 import { cn } from '@/utils/cn';
 import { apiErrorMessage } from '@/api/client';
 import { fetchSettings } from '@/api/settings';
-import type { CryptoWallet, ZerionPortfolioData, TokenPosition } from '@/api/crypto';
+import type { CryptoWallet, KrakenData, ZerionPortfolioData, TokenPosition } from '@/api/crypto';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -326,17 +329,109 @@ function WalletCard({ wallet }: { wallet: CryptoWallet }) {
   );
 }
 
+// ---- Kraken Card ----
+function KrakenCard({ kraken }: { kraken: KrakenData }) {
+  const syncMutation = useSyncKraken();
+  const deleteMutation = useDeleteKraken();
+  const error = syncMutation.error ?? deleteMutation.error;
+  const total = (kind: 'crypto' | 'cash') =>
+    kraken.balances.reduce((sum, b) => sum + (b.kind === kind ? b.valueChf ?? 0 : 0), 0);
+  const unpriced = kraken.balances.filter((b) => b.valueChf === null);
+  // Unpriced balances first: they are the ones that need attention.
+  const sorted = [...kraken.balances].sort((a, b) => (b.valueChf ?? Number.MAX_VALUE) - (a.valueChf ?? Number.MAX_VALUE));
+
+  return (
+    <Card>
+      <CardContent className="p-6">
+        <div className="flex items-start justify-between">
+          <div>
+            <p className="text-sm font-semibold text-stone-900">Kraken</p>
+            <p className="text-xs text-stone-500">
+              {kraken.lastSynced ? `Last synced: ${formatDate(kraken.lastSynced.split('T')[0])}` : 'Not synced yet'}
+            </p>
+          </div>
+          {kraken.lastSynced && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Remove Kraken balances"
+              onClick={() => deleteMutation.mutate()}
+              disabled={deleteMutation.isPending || syncMutation.isPending}
+              className="text-stone-400 hover:text-rose-500"
+            >
+              <Trash2 className="size-4" />
+            </Button>
+          )}
+        </div>
+
+        <p className="mt-4 text-2xl font-bold text-stone-900">{formatCurrency(total('crypto'))}</p>
+        <p className="mt-1 text-sm text-stone-500">plus {formatCurrency(total('cash'))} in fiat, counted as cash</p>
+
+        {unpriced.length > 0 && (
+          <p className="mt-3 flex items-center gap-1.5 text-sm text-amber-700">
+            <AlertTriangle className="size-4 shrink-0" />
+            No price for {unpriced.map((b) => b.asset).join(', ')}. The totals leave {unpriced.length === 1 ? 'it' : 'them'} out.
+          </p>
+        )}
+
+        <Button
+          variant="outline"
+          className="mt-4 w-full"
+          onClick={() => syncMutation.mutate()}
+          disabled={!kraken.configured || syncMutation.isPending || deleteMutation.isPending}
+        >
+          <RefreshCw className={cn('size-3.5', syncMutation.isPending && 'animate-spin')} />
+          {syncMutation.isPending ? 'Syncing...' : 'Sync'}
+        </Button>
+
+        {!kraken.configured && (
+          <p className="mt-3 text-sm text-stone-500">
+            The API key is no longer set, so these balances stay as they are until you remove them.
+          </p>
+        )}
+        {error && <p role="alert" className="mt-3 text-sm text-rose-600">{apiErrorMessage(error)}</p>}
+
+        {sorted.length > 0 && (
+          <>
+            <Separator className="my-4" />
+            <div className="divide-y divide-stone-50">
+              {sorted.map((b) => (
+                <div key={b.id} className="flex items-center justify-between gap-3 py-2.5">
+                  <div>
+                    <p className="text-sm font-medium text-stone-900">
+                      {b.symbol}
+                      {b.asset.includes('.') && <span className="ml-1.5 text-xs font-normal text-stone-400">{b.asset}</span>}
+                    </p>
+                    <p className="text-xs text-stone-500">
+                      {b.quantity.toLocaleString('de-CH', { maximumFractionDigits: 8 })} {b.symbol}
+                    </p>
+                  </div>
+                  <p className={cn('text-sm font-medium', b.valueChf === null ? 'text-amber-700' : 'text-stone-900')}>
+                    {b.valueChf === null ? 'Unpriced' : formatCurrency(b.valueChf)}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 // ---- Main Page ----
 export default function Crypto() {
   const { data: wallets = [], isLoading } = useCryptoWallets();
   const { data: portfolio } = useCryptoPortfolio();
   const { data: settings } = useQuery({ queryKey: ['settings'], queryFn: fetchSettings });
+  const { data: kraken } = useKraken();
+  const showKraken = kraken && (kraken.configured || kraken.lastSynced);
   const [showAdd, setShowAdd] = useState(false);
 
   return (
     <PageLayout
       title="Crypto"
-      description="Track your crypto portfolio via Zerion"
+      description="Track wallets via Zerion and your Kraken balances"
       actions={
         <Button onClick={() => setShowAdd(true)}>
           <Plus className="size-4" />
@@ -367,13 +462,15 @@ export default function Crypto() {
                   {formatCurrency(portfolio?.totalValueChf ?? 0)}
                 </p>
                 <p className="mt-1 text-sm text-stone-500">
-                  {portfolio?.walletCount ?? 0} wallet(s) tracked
+                  {portfolio?.walletCount ?? 0} wallet(s) tracked{showKraken && ', plus Kraken'}
                 </p>
               </div>
               <Wallet className="size-8 text-stone-300" />
             </div>
           </CardContent>
         </Card>
+
+        {showKraken && <KrakenCard kraken={kraken} />}
 
         {/* Wallet cards */}
         {isLoading ? (

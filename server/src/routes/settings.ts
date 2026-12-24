@@ -5,6 +5,7 @@ import { desc } from 'drizzle-orm';
 import * as llm from '../services/llm.service.js';
 import { annualLimitFor } from '../services/pillar3a.service.js';
 import { config } from '../config.js';
+import { isKrakenConfigured } from '../external/kraken.client.js';
 
 const router = Router();
 
@@ -20,6 +21,7 @@ router.get('/', async (_req, res) => {
       baseCurrency: 'CHF',
       features: {
         zerionEnabled: !!process.env.ZERION_API_KEY,
+        krakenEnabled: isKrakenConfigured(),
         finnhubEnabled: !!process.env.FINNHUB_API_KEY,
         ...model,
         aiModelListed,

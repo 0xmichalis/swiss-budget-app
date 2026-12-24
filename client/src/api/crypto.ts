@@ -68,14 +68,15 @@ export async function syncWallet(
 }
 
 export interface WalletSyncResult {
-  id: number;
+  /** Null for an exchange. */
+  id: number | null;
   label: string | null;
   ok: boolean;
   totalValueChf?: number;
   error?: string;
 }
 
-/** Syncs wallets one by one server-side (Zerion allows 1 request/second). */
+/** Syncs wallets one by one server-side (Zerion allows 1 request/second), then Kraken if it is set up. */
 export async function syncAllWallets(): Promise<WalletSyncResult[]> {
   const res = await api.post<{ success: boolean; data: WalletSyncResult[] }>('/crypto/sync-all', undefined, {
     timeout: 120_000,
@@ -88,6 +89,37 @@ export async function fetchWalletPositions(walletId: number): Promise<TokenPosit
     `/crypto/wallets/${walletId}/positions`,
   );
   return res.data.data;
+}
+
+export interface KrakenBalance {
+  id: number;
+  asset: string;
+  symbol: string;
+  kind: 'crypto' | 'cash';
+  quantity: number;
+  /** Null when no price was found: the balance is missing from every total. */
+  priceChf: number | null;
+  valueChf: number | null;
+}
+
+export interface KrakenData {
+  configured: boolean;
+  lastSynced: string | null;
+  balances: KrakenBalance[];
+}
+
+export async function fetchKraken(): Promise<KrakenData> {
+  const res = await api.get<{ success: boolean; data: KrakenData }>('/crypto/kraken');
+  return res.data.data;
+}
+
+export async function syncKraken(): Promise<KrakenData> {
+  const res = await api.post<{ success: boolean; data: KrakenData }>('/crypto/kraken/sync');
+  return res.data.data;
+}
+
+export async function deleteKraken(): Promise<void> {
+  await api.delete('/crypto/kraken');
 }
 
 export async function fetchPortfolio(): Promise<CryptoPortfolio> {

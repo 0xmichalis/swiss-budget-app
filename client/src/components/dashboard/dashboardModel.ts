@@ -55,6 +55,15 @@ export function buildAttentionItems({
   const saved = monthly?.totalSaved ?? 0;
   const items: AttentionItem[] = [];
 
+  const unpriced = netWorth?.unpricedAssets ?? [];
+  if (unpriced.length > 0) {
+    items.push({
+      title: 'Net worth is missing unpriced assets',
+      detail: `No price was found for ${unpriced.join(', ')} on Kraken, so the totals leave them out.`,
+      tone: 'warning',
+    });
+  }
+
   if (!currentPeriodHasData) {
     items.push({
       title: 'Current month is pending import',
