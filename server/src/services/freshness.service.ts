@@ -63,6 +63,7 @@ export async function getSourceFreshness(now = new Date()): Promise<SourceFreshn
   }
   const providerHint: Record<string, [string, number, string]> = {
     saxo: ['Saxo', 7, 'Re-authorise at /api/saxo/connect, then sync.'],
+    ibkr: ['IBKR', 7, 'Sync IBKR on the Investments page.'],
     viac: ['VIAC', 45, 'Upload the latest VIAC PDF (Investments page).'],
     yuh: ['Yuh', 45, 'Upload the latest Yuh PDF (Investments page).'],
   };

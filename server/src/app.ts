@@ -28,6 +28,7 @@ import archiveRoutes from './routes/archive.js';
 import dataQualityRoutes from './routes/data-quality.js';
 import committeeRoutes from './routes/committee.js';
 import saxoRoutes from './routes/saxo.js';
+import ibkrRoutes from './routes/ibkr.js';
 import { config } from './config.js';
 
 const app = express();
@@ -77,6 +78,7 @@ app.use('/api/mortgage', mortgageRoutes);
 app.use('/api/pillar3a', pillar3aRoutes);
 app.use('/api/crypto', cryptoRoutes);
 app.use('/api/saxo', saxoRoutes);
+app.use('/api/ibkr', ibkrRoutes);
 app.use('/api/networth', networthRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/analytics', analyticsRoutes);

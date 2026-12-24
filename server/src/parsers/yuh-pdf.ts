@@ -246,13 +246,14 @@ function parseHoldingLine(
 /**
  * CHF value of an SWQ row such as "SWQPosition inSWQ5000.00.0200000100.000.10"
  * (amount, rate, value, weight). The rate has 5 to 7 decimals and runs into the value,
- * so only the split where amount × rate gives the value is accepted.
+ * so only the split where amount × rate gives the value is accepted. A weight that rounds
+ * to nothing is printed as a bare "0".
  */
 function parseSwqValueChf(line: string): number | null {
   for (const amountDecimals of [1, 2]) {
     for (const rateDecimals of [7, 6, 5]) {
       const m = line.match(
-        new RegExp(`(\\d[\\d']*\\.\\d{${amountDecimals}})(\\d\\.\\d{${rateDecimals}})([\\d']+\\.\\d{2})\\d{1,2}\\.\\d{2}$`),
+        new RegExp(`(\\d[\\d']*\\.\\d{${amountDecimals}})(\\d\\.\\d{${rateDecimals}})([\\d']+\\.\\d{2})(?:\\d{1,2}\\.\\d{2}|0)$`),
       );
       if (!m) continue;
       const amount = parseSwissNumber(m[1]!);

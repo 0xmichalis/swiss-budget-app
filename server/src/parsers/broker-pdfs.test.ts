@@ -38,6 +38,7 @@ describe('Yuh portfolio PDF', () => {
     ['SWQPosition inSWQ5000.00.023456117.280.39', 117.28],
     ['SWQPosition inSWQ5000.00.02345117.250.39', 117.25],
     ["SWQPosition inSWQ1'234'567.80.020000024'691.360.39", 24691.36],
+    ['SWQPosition inSWQ50.00.0200001.000', 1],
   ])('reads the value of %s', async (row, value) => {
     const text = YUH_STATEMENT.replace('SWQPosition inSWQ5000.00.0200000100.000.39', row);
     expect(await parse(parseYuhPdf, text)).toMatchObject({ rowsTotal: { skippedChf: value }, unread: [] });

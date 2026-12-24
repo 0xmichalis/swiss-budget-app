@@ -468,6 +468,8 @@ function parseSaxoPortfolioV2(lines: string[]): SaxoParseResult {
   let totalValue: number | null = null;
 
   let inPositions = false;
+  // The summary lists a total per product, including cash. Those lines are not holdings.
+  let inSummary = false;
   let assetClass: 'Shares' | 'Funds' | null = null;
   let nameBuffer: string[] = [];
 
@@ -475,6 +477,7 @@ function parseSaxoPortfolioV2(lines: string[]): SaxoParseResult {
     // The positions table starts at its summary header.
     if (/^Product.*UnrealizedP\/LMarketValue/.test(line)) {
       inPositions = true;
+      inSummary = true;
       continue;
     }
     if (!inPositions) continue;
@@ -483,6 +486,7 @@ function parseSaxoPortfolioV2(lines: string[]): SaxoParseResult {
     if (line.startsWith('GrandTotal')) {
       const tokens = parseSaxoMoneyTokens(line);
       if (tokens.length >= 2) totalValue = tokens[tokens.length - 2]!;
+      inSummary = false;
       nameBuffer = [];
       continue;
     }
@@ -496,6 +500,7 @@ function parseSaxoPortfolioV2(lines: string[]): SaxoParseResult {
     }
 
     if (line === 'Stocks') {
+      inSummary = false;
       assetClass = 'Shares';
       nameBuffer = [];
       continue;
@@ -541,7 +546,7 @@ function parseSaxoPortfolioV2(lines: string[]): SaxoParseResult {
     }
 
     // A row in a currency that SAXO_DATA_LINE_RE does not know
-    if (assetClass && looksLikeRow(line)) {
+    if (assetClass && !inSummary && looksLikeRow(line)) {
       errors.push({ line: 0, message: `Unable to parse Saxo holding row: ${line.slice(0, 60)}` });
       nameBuffer = [];
       continue;

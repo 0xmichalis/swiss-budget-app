@@ -199,6 +199,27 @@ function statementForm(file: File, acceptIncomplete: boolean): FormData {
   return formData;
 }
 
+export interface IbkrSyncResult {
+  snapshotDate: string;
+  positions: number;
+  cashAccounts: number;
+  totalValueChf: number;
+  missingRates: string[];
+  unvaluedPositions: string[];
+}
+
+/** Whether the server has a Flex token and query for Interactive Brokers. */
+export async function getIbkrStatus(): Promise<{ configured: boolean }> {
+  const res = await api.get<{ success: boolean; data: { configured: boolean } }>('/ibkr/status');
+  return res.data.data;
+}
+
+/** Fetch the Interactive Brokers report. IBKR can take over a minute to generate it. */
+export async function syncIbkr(): Promise<IbkrSyncResult> {
+  const res = await api.post<{ success: boolean; data: IbkrSyncResult }>('/ibkr/sync', undefined, { timeout: 100_000 });
+  return res.data.data;
+}
+
 /** Upload a Yuh PDF portfolio statement and import the holdings. */
 export async function importYuhPdf(file: File, acceptIncomplete = false): Promise<ImportResult> {
   const res = await api.post<{ success: boolean; data: ImportResult }>('/investments/yuh-pdf', statementForm(file, acceptIncomplete), {

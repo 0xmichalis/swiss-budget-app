@@ -56,6 +56,9 @@ const schema = z.object({
   SAXO_APP_SECRET: optionalString,
   SAXO_ENVIRONMENT: z.enum(['live', 'sim']).default('live'),
   SAXO_REDIRECT_URI: optionalString,
+  /** Both turn on the Interactive Brokers sync. The token only reads reports. */
+  IBKR_FLEX_TOKEN: optionalString,
+  IBKR_FLEX_QUERY_ID: optionalString,
 
   // ── Personal identifiers (real values only in .env) ─────────────────────
   /** Comma-separated case-insensitive regex sources for self-transfer detection. */

@@ -5,7 +5,7 @@ import * as schema from '../db/schema.js';
 import { holdingSourceGroup } from '../utils/holding-source.js';
 
 export type HoldingRow = typeof schema.holdings.$inferSelect;
-export type InvestmentSource = 'Yuh' | 'VIAC' | 'Saxo';
+export type InvestmentSource = 'Yuh' | 'VIAC' | 'Saxo' | 'IBKR';
 
 /**
  * Name of the marker row a snapshot gets when the source holds nothing. Without it a fully sold

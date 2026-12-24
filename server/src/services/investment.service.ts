@@ -36,6 +36,8 @@ export interface HoldingWithPrice {
   quantity: number | null;
   averagePrice: number | null;
   marketPrice: number | null;
+  /** As stored. PDF imports put the CHF value here, whatever the currency. */
+  valuationOriginal: number | null;
   valuationChf: number | null;
   portfolioPercentage: number | null;
   snapshotDate: string;
@@ -283,6 +285,7 @@ async function getSourceHoldingsForSnapshot(snapshotDate: string, source: Invest
 export function inferHoldingSource(securityName: string): InvestmentSource {
   if (securityName.startsWith('VIAC ')) return 'VIAC';
   if (securityName.startsWith('Saxo ')) return 'Saxo';
+  if (securityName.startsWith('IBKR ')) return 'IBKR';
   return 'Yuh';
 }
 
@@ -303,9 +306,9 @@ function holdingIdentity(holding: Pick<YuhHolding, 'isin' | 'securityName'>): st
  * balance. Keyed by provider, so a VIAC statement never overwrites Yuh cash. A statement older
  * than the stored balance leaves it alone. Returns whether the balance was stored.
  */
-function upsertCashAccount(
+export function upsertCashAccount(
   tx: Pick<typeof db, 'select' | 'insert' | 'update'>,
-  cash: CashAccountUpdate,
+  cash: Pick<CashAccountUpdate, 'currency' | 'balance'>,
   source: InvestmentSource,
   statementDate: string,
 ): boolean {
@@ -406,6 +409,7 @@ export async function getHoldings(): Promise<HoldingWithPrice[]> {
       quantity: row.quantity,
       averagePrice: row.averagePrice,
       marketPrice: row.marketPrice,
+      valuationOriginal: row.valuationOriginal,
       valuationChf: row.valuationChf,
       portfolioPercentage: row.portfolioPercentage,
       snapshotDate: row.snapshotDate,

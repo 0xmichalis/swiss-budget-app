@@ -294,17 +294,19 @@ export interface PortfolioOverview {
   generatedAt: string;
 }
 
-const HOLDING_PREFIX = /^(Saxo|VIAC) /;
+const HOLDING_PREFIX = /^(Saxo|VIAC|IBKR) /;
 
 export async function getPortfolioOverview(): Promise<PortfolioOverview> {
   const asOfToday = today();
   const items: PortfolioItem[] = [];
+  const unconverted = new Set<string>();
   const toChf = async (amount: number, currency: string) => {
     if (amount === 0 || currency === 'CHF') return amount;
     try {
       return await convertToChf(amount, currency, asOfToday);
     } catch (err) {
       logger.warn({ err, currency }, 'FX unavailable — counting at face value');
+      unconverted.add(currency);
       return amount;
     }
   };
@@ -320,7 +322,7 @@ export async function getPortfolioOverview(): Promise<PortfolioOverview> {
       id: `account-${a.id}`,
       assetClass: isCard ? 'liabilities' : 'cash',
       name: a.name,
-      detail: [a.source === 'saxo' ? 'Broker cash' : null, share < 1 ? `${Math.round(share * 100)}% of joint` : null]
+      detail: [a.source === 'saxo' || a.source === 'ibkr' ? 'Broker cash' : null, share < 1 ? `${Math.round(share * 100)}% of joint` : null]
         .filter(Boolean).join(' · ') || null,
       source: a.source,
       quantity: null,
@@ -330,26 +332,31 @@ export async function getPortfolioOverview(): Promise<PortfolioOverview> {
       valueChf: chf,
       asOf: a.lastUpdated?.slice(0, 10) ?? null,
       changePercent: null,
-      note: balance == null ? 'No balance recorded' : null,
+      note: balance == null
+        ? 'No balance recorded'
+        : balance !== 0 && unconverted.has(a.currency) ? 'No exchange rate, counted at face value' : null,
     });
   }
 
   // Stocks & ETFs — latest snapshot per source, same set as the Investments page
   for (const h of await getHoldings()) {
+    const source = inferHoldingSource(h.securityName);
+    const quantityValue = h.quantity != null && h.marketPrice != null ? h.quantity * h.marketPrice : null;
     items.push({
       id: `holding-${h.id}`,
       assetClass: 'stocks',
       name: h.securityName.replace(HOLDING_PREFIX, ''),
       detail: [h.ticker, h.assetClass].filter(Boolean).join(' · ') || null,
-      source: inferHoldingSource(h.securityName),
+      source,
       quantity: h.quantity,
       price: h.marketPrice,
       currency: h.currency,
-      valueOriginal: h.quantity != null && h.marketPrice != null ? h.quantity * h.marketPrice : null,
+      // Quantity times price is wrong for IBKR options and bonds, so use the reported value.
+      valueOriginal: source === 'IBKR' ? h.valuationOriginal : quantityValue,
       valueChf: h.valuationChf ?? 0,
       asOf: h.snapshotDate,
       changePercent: h.changePercent,
-      note: null,
+      note: h.valuationChf === null ? 'No CHF value, counted as 0' : null,
     });
   }
 

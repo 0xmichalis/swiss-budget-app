@@ -51,6 +51,9 @@ export const SAXO_STATEMENT = [
 export const SAXO_REPORT_2026 = [
   '01-Nov-2026-30-Nov-2026',
   'ProductUnrealizedP/LMarketValueMarketValue%',
+  'Stocks8.0088.0014.97%',
+  'Exchangetradedproducts(ETF,ETC,ETN)0.000.000.00%',
+  'Cash500.0085.03%',
   'GrandTotal8.00588.00100.00%',
   'Stocks',
   'ExampleHoldingsInc.',

@@ -12,8 +12,11 @@ import {
   useUnresolvedISINs,
   usePreviewInvestmentPdf,
   useImportInvestmentPdf,
+  useIbkrStatus,
+  useSyncIbkr,
 } from '@/hooks/useInvestments';
 import type { InvestmentImportPreview, InvestmentPdfProvider } from '@/api/investments';
+import { apiErrorMessage } from '@/api/client';
 import { getPriceFreshness } from '@/hooks/useLivePrices';
 import { formatCurrency } from '@/utils/formatCurrency';
 import { cn } from '@/utils/cn';
@@ -54,6 +57,8 @@ export default function Investments() {
   const { mutate: refreshPrices, isPending: isRefreshing } = useRefreshPrices();
   const { mutate: previewInvestmentPdf, isPending: isPreviewing } = usePreviewInvestmentPdf();
   const { mutate: importInvestmentPdf, isPending: isImporting } = useImportInvestmentPdf();
+  const { data: ibkr } = useIbkrStatus();
+  const ibkrSync = useSyncIbkr();
   const isProcessing = isPreviewing || isImporting;
 
   const summary = usePortfolioSummary(holdings);
@@ -127,6 +132,12 @@ export default function Investments() {
         <Upload size={14} />
         {isPreviewing ? 'Checking...' : 'Saxo PDF'}
       </Button>
+      {ibkr?.configured && (
+        <Button variant="outline" onClick={() => ibkrSync.mutate()} disabled={ibkrSync.isPending}>
+          <RefreshCw size={14} className={ibkrSync.isPending ? 'animate-spin' : ''} />
+          {ibkrSync.isPending ? 'Syncing IBKR...' : 'Sync IBKR'}
+        </Button>
+      )}
       <Button
         onClick={() => refreshPrices()}
         disabled={isRefreshing}
@@ -164,6 +175,25 @@ export default function Investments() {
       description="Portfolio holdings and live market data"
       actions={actions}
     >
+      {ibkrSync.isError && (
+        <p role="alert" className="mb-6 text-sm text-red-600">{apiErrorMessage(ibkrSync.error)}</p>
+      )}
+      {ibkrSync.data && (
+        <div role="status" className="mb-6 text-sm text-stone-600">
+          IBKR report of {ibkrSync.data.snapshotDate}: {ibkrSync.data.positions} position(s), {ibkrSync.data.cashAccounts} cash balance(s).
+          {ibkrSync.data.missingRates.length > 0 && (
+            <p className="text-amber-700">
+              No exchange rate for {ibkrSync.data.missingRates.join(', ')}. Positions count as 0 and cash at face value.
+            </p>
+          )}
+          {ibkrSync.data.unvaluedPositions.length > 0 && (
+            <p className="text-amber-700">
+              Futures and CFDs are listed without a value: {ibkrSync.data.unvaluedPositions.join(', ')}.
+            </p>
+          )}
+        </div>
+      )}
+
       {/* ------------------------------------------------------------------ */}
       {/* Summary row                                                         */}
       {/* ------------------------------------------------------------------ */}

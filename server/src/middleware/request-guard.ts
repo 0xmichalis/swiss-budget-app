@@ -1,5 +1,5 @@
 import type { Request, Response, NextFunction } from 'express';
-import { config, isLoopbackBind } from '../config.js';
+import { config } from '../config.js';
 import { AppError } from './error-handler.js';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -20,7 +20,9 @@ function hostOf(url: string): string | null {
 export function localHostOnly(req: Request, _res: Response, next: NextFunction): void {
   const { HOST, AUTH_USERNAME, AUTH_PASSWORD, AUTH_DISABLED } = config();
   if (AUTH_USERNAME && AUTH_PASSWORD) return next();
-  if (AUTH_DISABLED && !isLoopbackBind(HOST)) return next();
+  // The IPv6 loopback address is bracketed in a Host header but bare on the listener.
+  const bindHost = HOST === '::1' ? '[::1]' : HOST.toLowerCase();
+  if (AUTH_DISABLED && !LOCAL_HOSTS.has(bindHost)) return next();
   const hostname = (req.headers.host ?? '').replace(/:\d+$/, '').toLowerCase();
   if (LOCAL_HOSTS.has(hostname)) return next();
   next(new AppError('FORBIDDEN_HOST', 'Set AUTH_USERNAME and AUTH_PASSWORD to use the app from this address', 403));
