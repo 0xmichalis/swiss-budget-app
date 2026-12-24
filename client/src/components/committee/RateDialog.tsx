@@ -28,7 +28,7 @@ export function RateDialog({ holding, committee, onClose }: Props) {
         <DialogHeader>
           <DialogTitle>Rate {holding.name}</DialogTitle>
           <DialogDescription>
-            Makes {committee.callsPerRating} calls to {committee.model}, billed to your Anthropic API key. Sends the
+            Makes {committee.callsPerRating} calls to {committee.model}, {committee.provider === 'chatgpt' ? 'counted towards your ChatGPT plan' : 'billed to your Anthropic API key'}. Sends the
             holding's name, ISIN, ticker, type, price and share of your portfolio, your notes and your policy. No amounts
             or other holdings.
           </DialogDescription>

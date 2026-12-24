@@ -47,7 +47,15 @@ const schema = z.object({
   OPENAI_COMPATIBLE_API_KEY: optionalString,
   OPENAI_COMPATIBLE_ALLOW_REMOTE: bool,
 
-  /** Turns on the portfolio committee. Rating a holding sends its details to Anthropic and is billed to this key. */
+  // ── ChatGPT plan, through the Codex CLI ─────────────────────────────────
+  /** chatgpt sends budget AI prompts to OpenAI instead of the model servers above. */
+  BUDGET_AI_PROVIDER: z.enum(['chatgpt', '']).default(''),
+  /** chatgpt sends the details of a holding you rate to OpenAI. */
+  COMMITTEE_PROVIDER: z.enum(['anthropic', 'chatgpt', '']).default('').transform((v) => v || 'anthropic'),
+  CHATGPT_MODEL: z.string().trim().min(1).default('gpt-6.2-sol'),
+  CODEX_PATH: z.string().trim().min(1).default('codex'),
+
+  /** Turns on the committee with Anthropic. Rating a holding sends its details there and is billed to this key. */
   ANTHROPIC_API_KEY: optionalString,
   COMMITTEE_MODEL: z.string().trim().min(1).default('claude-opus-5-6'),
 

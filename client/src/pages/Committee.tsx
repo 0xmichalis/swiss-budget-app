@@ -29,11 +29,18 @@ export default function Committee() {
       {isError && <p role="alert" className="text-sm text-rose-700">Could not load the committee.</p>}
       {data && (
         <>
-          {!data.enabled && !locked && (
+          {!data.enabled && (data.provider === 'chatgpt' || !locked) && (
             <Card>
               <CardContent className="p-5 text-sm text-stone-600">
-                The committee is off. To turn it on, add an Anthropic key under API Keys in{' '}
-                <Link to="/settings" className="underline">Settings</Link>. Ratings are billed to that key.
+                {data.provider === 'chatgpt' ? (
+                  <>The committee is off because the app is not signed in to ChatGPT. The README has the sign-in command.</>
+                ) : (
+                  <>
+                    The committee is off. To turn it on, add an Anthropic key under API Keys in{' '}
+                    <Link to="/settings" className="underline">Settings</Link>. Ratings are billed to that key. To use a ChatGPT
+                    plan instead, see the README.
+                  </>
+                )}
               </CardContent>
             </Card>
           )}

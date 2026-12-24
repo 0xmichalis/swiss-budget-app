@@ -8,6 +8,7 @@ import { config } from '../config.js';
 import { db } from '../db/connection.js';
 import * as schema from '../db/schema.js';
 import { anthropicEnabled, askForJson } from '../external/anthropic.client.js';
+import { askChatGptForJson, chatGptReady } from '../external/chatgpt.client.js';
 import { AppError } from '../middleware/error-handler.js';
 import { getHoldings } from './investment.service.js';
 import { decide, isDisputed, loadPolicy, loadRoles, ratingSchema, rulesHash, type Action, type Policy, type Rating, type Role } from './committee-rules.js';
@@ -95,6 +96,14 @@ function toVerdict(rows: RatingRow[], roles: Role[], currentHash: string, now: n
   };
 }
 
+/** The chosen provider only: a failed call is never repeated with the other one. */
+function provider() {
+  const { COMMITTEE_PROVIDER: name, COMMITTEE_MODEL, CHATGPT_MODEL } = config();
+  return name === 'chatgpt'
+    ? { name, model: CHATGPT_MODEL, isReady: chatGptReady, ask: askChatGptForJson, setup: 'Sign in to ChatGPT to use the committee. See the README.' }
+    : { name, model: COMMITTEE_MODEL, isReady: async () => anthropicEnabled(), ask: askForJson, setup: 'Add an Anthropic key under API Keys in Settings to use the committee.' };
+}
+
 export async function getCommittee(now = Date.now()) {
   const roles = loadRoles();
   const policy = loadPolicy();
@@ -106,9 +115,11 @@ export async function getCommittee(now = Date.now()) {
     if (!run) latestRun.set(row.holdingKey, [row]);
     else if (run[0]!.runId === row.runId) run.push(row);
   }
+  const { name, model, isReady } = provider();
   return {
-    enabled: anthropicEnabled(),
-    model: config().COMMITTEE_MODEL,
+    enabled: await isReady(),
+    provider: name,
+    model,
     callsPerRating: roles.length,
     policy,
     holdings: (await listHoldings()).map((h) => ({ ...h, verdict: toVerdict(latestRun.get(h.key) ?? [], roles, hash, now) })),
@@ -144,11 +155,12 @@ const running = new Set<string>();
 
 /** One model call per role. All of them must succeed: a partial committee is never saved. */
 export async function rateHolding(key: string, notes = ''): Promise<void> {
-  if (!anthropicEnabled()) throw new AppError('COMMITTEE_DISABLED', 'Add an Anthropic key under API Keys in Settings to use the committee.', 409);
   // Claimed before the first await, so a double click cannot pay twice.
   if (running.has(key)) throw new AppError('ALREADY_RUNNING', 'This holding is already being rated.', 409);
   running.add(key);
   try {
+    const { isReady, ask: askForAnswer, setup } = provider();
+    if (!await isReady()) throw new AppError('COMMITTEE_DISABLED', setup, 409);
     const holding = (await listHoldings()).find((h) => h.key === key);
     if (!holding) throw new AppError('NOT_FOUND', 'You do not hold this position.', 404);
 
@@ -157,7 +169,7 @@ export async function rateHolding(key: string, notes = ''): Promise<void> {
     const ratedAt = new Date().toISOString();
     const evidence = buildEvidence(holding, notes);
     const ask = async (role: Role, user: string) => {
-      const { value, modelId } = await askForJson({ system: buildSystemPrompt(role, policy, ratedAt.slice(0, 10)), user, schema: ratingSchema });
+      const { value, modelId } = await askForAnswer({ system: buildSystemPrompt(role, policy, ratedAt.slice(0, 10)), user, schema: ratingSchema });
       return { role, rating: value, modelId, ...decide(value, role.weights) };
     };
 

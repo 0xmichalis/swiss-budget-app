@@ -98,7 +98,8 @@ function ApiKeysTab() {
   const { data: saxo } = useQuery({ queryKey: ['saxo'], queryFn: fetchSaxoStatus });
   const saxoConnected = saxo?.connected && !saxo.refreshTokenExpired;
   const features = settings?.features;
-  const provider = features?.aiProvider === 'openai-compatible' ? 'OpenAI-compatible' : 'Ollama';
+  const chatGpt = features?.aiProvider === 'chatgpt';
+  const provider = chatGpt ? 'ChatGPT plan' : features?.aiProvider === 'openai-compatible' ? 'OpenAI-compatible' : 'Ollama';
   return (
     <div className="flex flex-col gap-6">
       <div>
@@ -111,8 +112,9 @@ function ApiKeysTab() {
             { label: 'Saxo (broker holdings)', enabled: saxoConnected, status: 'Connected', off: saxo?.configured ? 'Not connected' : undefined },
             {
               label: features?.aiEnabled && features.aiModel ? `${provider} · ${features.aiModel}` : `${provider} (AI)`,
-              enabled: features?.aiEnabled,
-              status: features?.aiModelListed ? 'Model listed' : 'Configured',
+              enabled: chatGpt ? features?.aiModelListed : features?.aiEnabled,
+              status: chatGpt ? 'Signed in' : features?.aiModelListed ? 'Model listed' : 'Configured',
+              off: chatGpt ? 'Not signed in' : undefined,
             },
           ].map((item) => (
             <div

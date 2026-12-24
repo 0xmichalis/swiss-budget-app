@@ -9,7 +9,7 @@ export interface AppSettings {
     krakenEnabled: boolean;
     finnhubEnabled: boolean;
     ollamaEnabled: boolean;
-    aiProvider: 'ollama' | 'openai-compatible';
+    aiProvider: 'ollama' | 'openai-compatible' | 'chatgpt';
     aiEnabled: boolean;
     aiModel: string | null;
     aiModelListed: boolean;

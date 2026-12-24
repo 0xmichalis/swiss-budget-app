@@ -19,7 +19,7 @@ const rateSchema = z.object({
   notes: z.string().trim().max(10_000).default(''),
 });
 
-// POST /api/committee/rate: five paid model calls, can take a few minutes
+// POST /api/committee/rate: five model calls, can take a few minutes
 router.post('/rate', validate(rateSchema), async (req, res, next) => {
   try {
     const { key, notes } = req.body as z.infer<typeof rateSchema>;

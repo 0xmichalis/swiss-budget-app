@@ -1,7 +1,7 @@
 /**
  * Committee runs against a temp SQLite DB and a fake model. All data is fictional.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const testDir = await vi.hoisted(async () => {
   const { createTempDbDir } = await import('../test-utils/db.js');
@@ -9,6 +9,8 @@ const testDir = await vi.hoisted(async () => {
 });
 const model = vi.hoisted(() => ({ enabled: true, ask: vi.fn() }));
 vi.mock('../external/anthropic.client.js', () => ({ anthropicEnabled: () => model.enabled, askForJson: model.ask }));
+const chatGpt = vi.hoisted(() => ({ ready: true, ask: vi.fn() }));
+vi.mock('../external/chatgpt.client.js', () => ({ chatGptReady: async () => chatGpt.ready, askChatGptForJson: chatGpt.ask }));
 vi.mock('./fx.service.js', () => ({ getRate: vi.fn(async () => 1) }));
 vi.mock('../external/yahoo.client.js', () => ({ yahooClient: {} }));
 vi.mock('../external/finnhub.client.js', () => ({ finnhubClient: {} }));
@@ -80,6 +82,33 @@ describe('rateHolding', () => {
     await expect(rateHolding('CH0000000099')).rejects.toMatchObject({ code: 'NOT_FOUND' });
     model.enabled = false;
     await expect(rateHolding(KEY)).rejects.toMatchObject({ code: 'COMMITTEE_DISABLED' });
+    expect(model.ask).not.toHaveBeenCalled();
+  });
+});
+
+describe('with a ChatGPT plan', () => {
+  beforeEach(() => {
+    vi.stubEnv('COMMITTEE_PROVIDER', 'chatgpt');
+    vi.stubEnv('CHATGPT_MODEL', 'test-gpt');
+    chatGpt.ready = true;
+    chatGpt.ask.mockReset().mockResolvedValue(answer(8));
+  });
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it('asks only ChatGPT, also when a call fails', async () => {
+    await rateHolding(KEY);
+    expect(chatGpt.ask).toHaveBeenCalledTimes(5);
+    expect(await getCommittee()).toMatchObject({ enabled: true, provider: 'chatgpt', model: 'test-gpt' });
+    chatGpt.ask.mockRejectedValue(new Error('invented failure'));
+    await expect(rateHolding(KEY)).rejects.toThrow('invented failure');
+    expect(model.ask).not.toHaveBeenCalled();
+  });
+
+  it('is off until signed in, even with an Anthropic key', async () => {
+    chatGpt.ready = false;
+    expect(await getCommittee()).toMatchObject({ enabled: false });
+    await expect(rateHolding(KEY)).rejects.toMatchObject({ code: 'COMMITTEE_DISABLED' });
+    expect(chatGpt.ask).not.toHaveBeenCalled();
     expect(model.ask).not.toHaveBeenCalled();
   });
 });

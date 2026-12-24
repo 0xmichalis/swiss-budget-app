@@ -42,6 +42,7 @@ export interface CommitteeHolding {
 
 export interface Committee {
   enabled: boolean;
+  provider: 'anthropic' | 'chatgpt';
   model: string;
   callsPerRating: number;
   policy: { horizonYears: number; maxPositionPct: number | null; constraints: string[] };

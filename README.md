@@ -165,8 +165,8 @@ Four AI roles rate a holding: Quality and value, Growth, Skeptic, and Portfolio 
 answers and sets the final view: buy, hold, sell, or no view. The page shows how each role voted, the strongest case
 against the holding, and what would change the view. These are research suggestions, not financial advice, and nothing is traded.
 
-It is off until you add an Anthropic key under [API Keys](#api-keys). It only runs when you press **Rate**,
-which makes five model calls billed to your key.
+It is off until you add an Anthropic key under [API Keys](#api-keys) or choose a [ChatGPT plan](#chatgpt-plan). It only runs
+when you press **Rate**, which makes five model calls, billed to your key or counted towards your plan.
 
 - **Evidence.** The committee cannot look anything up. It sees the holding's name, ISIN, ticker, type, price and share of your
   portfolio, plus the notes you type in. Without facts in the notes, expect it to take no view.
@@ -178,14 +178,14 @@ which makes five model calls billed to your key.
 - **Changing the roles:** edit the files in `server/committee/`. Earlier ratings are then marked as outdated, as are those
   older than 28 days.
 
-`COMMITTEE_MODEL` picks the model. The default, Claude Opus 5.6, needs an Anthropic account with 30-day data retention.
+`COMMITTEE_MODEL` picks the Anthropic model. The default, Claude Opus 5.6, needs an Anthropic account with 30-day data retention.
 
 ## Budget AI
 
 Report chat, monthly commentary and dashboard insights share one model. The same model can categorise
 transactions via `POST /api/ai/categorize` and `POST /api/ai/categorize-batch` when rules have no match.
 The app's auto-categorise button uses only rules and merchant history. Budget AI is off by default.
-The portfolio committee uses its own Anthropic configuration.
+The portfolio committee has its own settings.
 
 For monthly reports and report chat, the server calculates amounts, comparisons and both category shares
 (of spending and of income). A dash indicates a missing or non-positive denominator. The model ranks
@@ -215,6 +215,32 @@ To use Ollama, leave both OpenAI-compatible fields above blank and set `OLLAMA_U
 `http://localhost:11434` for a local installation. Setting either compatible field selects
 that provider and requires both fields. The app never retries a failed request with another provider.
 
+## ChatGPT plan
+
+Budget AI and the committee can each use a ChatGPT plan instead of an API key. Calls count towards the plan's Codex limits.
+
+1. Install the [Codex CLI](https://learn.chatgpt.com/docs/non-interactive-mode) on the machine that runs the server.
+2. Sign in from the repository root. The login belongs to this app and is separate from your own Codex login. If your database
+   is elsewhere, use a `codex` folder next to it.
+
+   ```sh
+   mkdir -p server/data/codex && CODEX_HOME="$PWD/server/data/codex" codex login
+   ```
+
+3. Set one or both of these in `.env` and restart the app server.
+
+   ```dotenv
+   BUDGET_AI_PROVIDER=chatgpt
+   COMMITTEE_PROVIDER=chatgpt
+   ```
+
+`CHATGPT_MODEL` picks the model for both. Set `CODEX_PATH` to the full path if the server does not find `codex`.
+The Docker image does not include the CLI.
+
+Codex is a coding agent, so the app runs it without a shell, web search or your own Codex instructions. The app ignores
+OpenAI API keys, refuses a login that uses one, and never retries with another provider. Budget AI can take several
+seconds per answer, including for each monthly report.
+
 ## Security and privacy
 
 - Set both `AUTH_USERNAME` and `AUTH_PASSWORD` in production and when binding outside loopback.
@@ -234,8 +260,10 @@ that provider and requires both fields. The app never retries a failed request w
   sends spending and merchant names for commentary and may incur a charge with a paid provider.
   Local requests bypass proxies. The app refuses redirects. A remote OpenAI-compatible provider requires
   HTTPS and `OPENAI_COMPATIBLE_ALLOW_REMOTE=true`. Remote Ollama requires `OLLAMA_ALLOW_REMOTE=true`.
-- The committee sends the details listed [above](#portfolio-committee) and your policy to Anthropic, only when you press **Rate**. It
+- The committee sends the details listed [above](#portfolio-committee) and your policy to Anthropic, or to OpenAI with a ChatGPT plan, only when you press **Rate**. It
   does not send amounts, quantities or your other holdings.
+- With a [ChatGPT plan](#chatgpt-plan), prompts go to OpenAI under the data settings of your ChatGPT account.
+  `server/data/codex/auth.json` holds the login. Treat it like a password.
 - Statements, databases and `.env` files are ignored by git. Check `git status` before you commit anyway.
 
 ## Known limitations
@@ -264,7 +292,7 @@ server/src/
   utils/           helpers; key-store.ts holds the API keys that Settings can change
   parsers/         one statement importer per bank or broker
   services/        the calculations
-  external/        clients for Saxo, Interactive Brokers, Zerion, Kraken, blockchain.info, Yahoo, Finnhub, Anthropic and exchange rates
+  external/        clients for Saxo, Interactive Brokers, Zerion, Kraken, blockchain.info, Yahoo, Finnhub, Anthropic, ChatGPT and exchange rates
   db/              Drizzle schema (migrations are in server/drizzle/)
 server/committee/  the committee's roles and their weights
 ```

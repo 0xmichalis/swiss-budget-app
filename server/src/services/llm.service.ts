@@ -1,5 +1,7 @@
 import axios from 'axios';
 import { logger } from '../utils/logger.js';
+import { askChatGpt, chatGptReady } from '../external/chatgpt.client.js';
+import { AppError } from '../middleware/error-handler.js';
 import { config } from '../config.js';
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', 'host.docker.internal']);
@@ -43,16 +45,39 @@ function endpoint() {
   return { provider, model, request };
 }
 
+function usesChatGpt(): boolean {
+  return config().BUDGET_AI_PROVIDER === 'chatgpt';
+}
+
 export function isEnabled(): boolean {
-  return endpoint().request !== null;
+  return usesChatGpt() || endpoint().request !== null;
 }
 
 export function generate(prompt: string, options?: ChatOptions): Promise<string | null> {
   return chat([{ role: 'user', content: prompt }], options);
 }
 
+/** ChatGPT has no setting for temperature or answer length; the prompts ask for short answers. */
+async function chatWithChatGpt(messages: Message[], schema?: Record<string, unknown>): Promise<string | null> {
+  const system = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
+  const turns = messages.filter((m) => m.role !== 'system');
+  // One prompt per call, so earlier turns go in as a transcript.
+  const user = turns.length === 1 ? turns[0]!.content
+    : `The conversation so far, as JSON. Answer the last user message.\n${JSON.stringify(turns)}`;
+  try {
+    const { text } = await askChatGpt({
+      system: system || 'Answer the request directly, in the format it asks for.', user, schema, effort: 'low', timeoutMs: TIMEOUT_MS,
+    });
+    return text;
+  } catch (err) {
+    logger.warn({ provider: 'chatgpt', code: err instanceof AppError ? err.code : undefined }, 'Model chat request failed');
+    return null;
+  }
+}
+
 /** Return null so callers can fall back to rules without exposing HTTP errors. */
 export async function chat(messages: Message[], options?: ChatOptions): Promise<string | null> {
+  if (usesChatGpt()) return chatWithChatGpt(messages, options?.responseSchema);
   const { provider, model, request } = endpoint();
   if (!request) return null;
 
@@ -93,6 +118,7 @@ export async function chat(messages: Message[], options?: ChatOptions): Promise<
 
 /** Some compatible servers support chat without publishing a model catalogue. */
 export async function isAvailable(): Promise<boolean> {
+  if (usesChatGpt()) return chatGptReady();
   const { provider, model, request } = endpoint();
   if (!request) return false;
   const http = { ...request, timeout: DISCOVERY_MS, signal: AbortSignal.timeout(DISCOVERY_MS) };
@@ -109,6 +135,7 @@ export async function isAvailable(): Promise<boolean> {
 }
 
 export function modelSettings() {
+  if (usesChatGpt()) return { aiProvider: 'chatgpt', aiModel: config().CHATGPT_MODEL, aiEnabled: true };
   const { provider, model, request } = endpoint();
   return { aiProvider: provider, aiModel: model ?? null, aiEnabled: request !== null };
 }

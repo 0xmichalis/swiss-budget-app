@@ -1,12 +1,17 @@
 import axios from 'axios';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { askChatGpt, chatGptReady } from '../external/chatgpt.client.js';
+import { AppError } from '../middleware/error-handler.js';
 import { logger } from '../utils/logger.js';
-import { chat, generate, isAvailable, isEnabled } from './llm.service.js';
+import { chat, generate, isAvailable, isEnabled, modelSettings } from './llm.service.js';
+
+vi.mock('../external/chatgpt.client.js', () => ({ askChatGpt: vi.fn(), chatGptReady: vi.fn() }));
 
 const marker = 'private-test-marker';
 const messages = [{ role: 'user' as const, content: 'Test' }];
 
 beforeEach(() => {
+  vi.stubEnv('BUDGET_AI_PROVIDER', undefined);
   vi.stubEnv('OPENAI_COMPATIBLE_BASE_URL', undefined);
   vi.stubEnv('OPENAI_COMPATIBLE_MODEL', undefined);
   vi.stubEnv('OPENAI_COMPATIBLE_API_KEY', undefined);
@@ -147,5 +152,43 @@ describe('OpenAI-compatible models', () => {
       vi.mocked(axios.post).mockResolvedValueOnce({ data });
       expect(await chat(messages)).toBeNull();
     }
+  });
+});
+
+describe('ChatGPT plan', () => {
+  beforeEach(() => {
+    vi.stubEnv('BUDGET_AI_PROVIDER', 'chatgpt');
+    vi.stubEnv('CHATGPT_MODEL', 'test-gpt');
+    vi.mocked(askChatGpt).mockReset().mockResolvedValue({ text: 'OK', modelId: 'test-gpt' });
+    vi.mocked(chatGptReady).mockReset().mockResolvedValue(true);
+  });
+
+  it('replaces the other providers', async () => {
+    expect(isEnabled()).toBe(true);
+    expect(await isAvailable()).toBe(true);
+    expect(modelSettings()).toEqual({ aiProvider: 'chatgpt', aiModel: 'test-gpt', aiEnabled: true });
+    expect(await generate('Test')).toBe('OK');
+    expect(askChatGpt).toHaveBeenCalledWith(expect.objectContaining({ user: 'Test' }));
+    expect(axios.get).not.toHaveBeenCalled();
+    expect(axios.post).not.toHaveBeenCalled();
+  });
+
+  it('keeps the system prompt apart from the conversation and passes on the response schema', async () => {
+    const turns = [{ role: 'user' as const, content: 'One' }, { role: 'assistant' as const, content: 'Two' }, { role: 'user' as const, content: 'Three' }];
+    const responseSchema = { type: 'object' };
+    await chat([{ role: 'system', content: 'Rules' }, ...turns], { responseSchema });
+    const sent = vi.mocked(askChatGpt).mock.calls[0]![0];
+    expect(sent.schema).toBe(responseSchema);
+    expect(sent.system).toBe('Rules');
+    expect(sent.user).toContain(JSON.stringify(turns));
+  });
+
+  it('returns null on failure without trying another provider or logging the prompt', async () => {
+    const warn = vi.spyOn(logger, 'warn');
+    vi.mocked(askChatGpt).mockRejectedValue(new AppError('CHATGPT_LIMIT', marker, 503));
+    expect(await generate(marker)).toBeNull();
+    expect(axios.post).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith({ provider: 'chatgpt', code: 'CHATGPT_LIMIT' }, expect.any(String));
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(marker);
   });
 });
