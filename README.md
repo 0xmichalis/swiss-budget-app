@@ -154,6 +154,8 @@ that provider and requires both fields. The app never retries a failed request w
 
 - Set both `AUTH_USERNAME` and `AUTH_PASSWORD` in production and when binding outside loopback.
   The server refuses to start without them unless you explicitly opt out with `AUTH_DISABLED=true`.
+  Passwordless loopback listeners still require a local Host header (`127.0.0.1`, `localhost` or `[::1]`).
+  This check does not protect a listener bound to `0.0.0.0`, including the Docker container.
   Keep the app private. For remote use, put an HTTPS reverse proxy with login throttling in front.
   The browser sends the password on every request.
 - The database is **not encrypted**. It holds your transactions and, if you connect Saxo, its refresh token. Protect and

@@ -32,12 +32,12 @@ import { config } from './config.js';
 
 const app = express();
 
-// Middleware
+// Check Host before CORS can answer a preflight.
+app.use(localHostOnly);
 app.use(cors({
   origin: config().CLIENT_URL ?? 'http://localhost:5173',
   credentials: true,
 }));
-app.use(localHostOnly);
 app.use(basicAuth);
 app.use(sameOriginWrites);
 app.use(express.json({ limit: '10mb' }));

@@ -19,7 +19,7 @@ beforeAll(() => migrateTestDb(db));
 beforeEach(() => {
   clearAllTables(sqlite);
   vi.unstubAllEnvs();
-  for (const key of ['AUTH_USERNAME', 'AUTH_PASSWORD', 'AUTH_DISABLED', 'CLIENT_URL', 'SALARY_PATTERNS']) vi.stubEnv(key, undefined);
+  for (const key of ['AUTH_USERNAME', 'AUTH_PASSWORD', 'AUTH_DISABLED', 'HOST', 'CLIENT_URL', 'SALARY_PATTERNS']) vi.stubEnv(key, undefined);
 });
 afterAll(() => {
   vi.unstubAllEnvs();
@@ -30,6 +30,35 @@ describe('access', () => {
   it('serves localhost without a password, but no other host name', async () => {
     await request(app).get('/api/health').expect(200);
     await request(app).get('/api/health').set('Host', 'evil.example:3001').expect(403);
+  });
+
+  it.each([
+    ['127.0.0.1', '127.0.0.1:3001'],
+    ['localhost', 'LOCALHOST'],
+    ['::1', '[::1]:3001'],
+  ])('checks Host on passwordless production listeners bound to %s', async (bind, host) => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('AUTH_DISABLED', 'true');
+    vi.stubEnv('HOST', bind);
+    await request(app).get('/api/health').set('Host', host).expect(200);
+    const res = await request(app).get('/api/health').set('Host', 'other.example:3001').expect(403);
+    expect(res.body.error.code).toBe('FORBIDDEN_HOST');
+  });
+
+  it('checks Host before answering CORS preflights', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('AUTH_DISABLED', 'true');
+    const preflight = () => request(app).options('/api/health')
+      .set('Origin', 'http://localhost:5173').set('Access-Control-Request-Method', 'GET');
+    await preflight().set('Host', 'localhost:3001').expect(204);
+    await preflight().set('Host', 'other.example:3001').expect(403);
+  });
+
+  it('preserves explicit passwordless access on a non-loopback listener', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('AUTH_DISABLED', 'true');
+    vi.stubEnv('HOST', '0.0.0.0');
+    await request(app).get('/api/health').set('Host', 'budget.example').expect(200);
   });
 
   it('asks for the password once one is set', async () => {

@@ -92,13 +92,16 @@ export function configProblems(): string[] {
   return problems;
 }
 
+export function isLoopbackBind(host: string): boolean {
+  return ['127.0.0.1', '::1', 'localhost'].includes(host.toLowerCase());
+}
+
 /** Do not rely on a request's Host header to limit access to the local machine. */
 export function serverConfig(): Config {
   // load-env already printed the individual configuration problems.
   if (configProblems().length) throw new Error('Invalid server configuration');
   const c = config();
-  const loopback = ['127.0.0.1', '::1', 'localhost'].includes(c.HOST.toLowerCase());
-  if (!loopback && !c.AUTH_DISABLED && (!c.AUTH_USERNAME || !c.AUTH_PASSWORD)) {
+  if (!isLoopbackBind(c.HOST) && !c.AUTH_DISABLED && (!c.AUTH_USERNAME || !c.AUTH_PASSWORD)) {
     throw new Error('Set AUTH_USERNAME and AUTH_PASSWORD before listening outside loopback');
   }
   return c;
