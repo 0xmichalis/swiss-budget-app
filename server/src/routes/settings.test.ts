@@ -260,6 +260,19 @@ describe('Saxo credentials', () => {
     expect((await send('get', '/api/saxo/connect')).body.error.message).toContain('Settings');
   });
 
+  it('starts the sign-in on the host Saxo returns to', async () => {
+    const connectUrl = async () => (await send('get', '/api/saxo/status')).body.data.connectUrl;
+    vi.stubEnv('SAXO_REDIRECT_URI', undefined);
+    expect(await connectUrl()).toBe('http://localhost:3001/api/saxo/connect');
+    vi.stubEnv('SAXO_REDIRECT_URI', 'https://budget.test/app/api/saxo/callback');
+    expect(await connectUrl()).toBe('https://budget.test/app/api/saxo/connect');
+    vi.stubEnv('SAXO_REDIRECT_URI', 'not a url');
+    expect(await connectUrl()).toBeNull();
+    vi.stubEnv('SAXO_REDIRECT_URI', undefined);
+    await remove('SAXO_APP_KEY');
+    expect(await connectUrl()).toBeNull();
+  });
+
   it.skipIf(process.getuid?.() === 0)('stays connected when the key cannot be saved', async () => {
     chmodSync(dir, 0o500);
     try {

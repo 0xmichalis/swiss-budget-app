@@ -203,8 +203,11 @@ class SaxoClient {
     refreshTokenExpired: boolean;
     lastRefreshedAt: string | null;
     lastError: string | null;
+    /** Where to start the sign-in: the consent cookie must be set on the host Saxo returns to. */
+    connectUrl: string | null;
   }> {
-    const configured = this.isConfigured();
+    const cfg = loadSaxoConfig();
+    const configured = cfg !== null;
     const row = await db
       .select()
       .from(schema.saxoTokens)
@@ -220,6 +223,7 @@ class SaxoClient {
       refreshTokenExpired: refreshExpiry !== null && refreshExpiry <= Date.now(),
       lastRefreshedAt: row?.lastRefreshedAt ?? null,
       lastError: row?.lastError ?? null,
+      connectUrl: cfg && URL.canParse('connect', cfg.redirectUri) ? new URL('connect', cfg.redirectUri).href : null,
     };
   }
 

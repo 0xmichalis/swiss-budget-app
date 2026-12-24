@@ -34,6 +34,8 @@ export interface SaxoStatus {
   configured: boolean;
   connected: boolean;
   refreshTokenExpired: boolean;
+  /** The sign-in must start on the host in SAXO_REDIRECT_URI, which may differ from this page's. */
+  connectUrl: string | null;
 }
 
 export interface ExchangeRate {

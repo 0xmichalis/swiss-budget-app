@@ -136,9 +136,9 @@ function ApiKeysTab() {
             </div>
           ))}
         </div>
-        {saxo?.configured && !saxoConnected && (
+        {saxo?.connectUrl && !saxoConnected && (
           <p className="mt-2 text-xs text-stone-500">
-            <a href="/api/saxo/connect" target="_blank" rel="noopener noreferrer" className="underline">Connect to Saxo</a>{' '}
+            <a href={saxo.connectUrl} target="_blank" rel="noopener noreferrer" className="underline">Connect to Saxo</a>{' '}
             to give the app read access, then reload this page.
           </p>
         )}
