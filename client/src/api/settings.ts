@@ -25,6 +25,7 @@ export interface ApiKey {
 export interface ApiKeyStatus {
   /** Why no key can be changed right now, or null. */
   blocked: string | null;
+  protection: 'none' | 'locked' | 'unlocked';
   keys: ApiKey[];
 }
 
@@ -58,6 +59,11 @@ export async function saveApiKey(name: string, value: string): Promise<void> {
 
 export async function removeApiKey(name: string): Promise<void> {
   await api.delete(`/settings/keys/${name}`);
+}
+
+/** Turn encryption on or off, or unlock the keys until the server restarts. */
+export async function changeKeyProtection(action: 'encrypt' | 'unlock' | 'decrypt', password: string): Promise<void> {
+  await api.post(`/settings/keys/${action}`, { password });
 }
 
 export async function fetchSaxoStatus(): Promise<SaxoStatus> {

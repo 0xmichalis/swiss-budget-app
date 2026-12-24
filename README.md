@@ -107,8 +107,15 @@ at once, also to scripts, without a restart.
 
 - **A key set in the environment wins.** Settings shows it as set there and does not change it. Leave the
   variable blank to use the key entered in the app.
-- **The keys are not encrypted.** They are in `api-keys.json` next to the database (`server/data/` by default),
+- **The keys are not encrypted unless you choose it.** They are in `api-keys.json` next to the database (`server/data/` by default),
   readable only by the user that runs the server, like a private `.env`. The app never shows them again.
+- **Encryption (optional):** choose a password of at least 12 characters under **Encrypt with a password**. The app then
+  asks for it after every restart. Until you enter it, services that need a stored key are off and the rest of the
+  app works. Scripts such as `saxo-sync.ts` cannot use encrypted keys; set theirs in the environment.
+  - A forgotten password cannot be reset. Stop the app, delete `api-keys.json` and enter the keys again.
+  - This protects the file, for example in a copied folder. It does not protect against someone who controls the
+    running server. The database and its Saxo tokens stay unencrypted, and older plaintext copies of the
+    file can survive on the disk or in backups, so replace keys that may have been exposed.
 - **They are not in database backups.** See [Database backups](#database-backups).
 - **Damaged file:** the app ignores the stored keys, says so in Settings and refuses changes until you repair or delete the file.
 - **Without a password on an open address** (`AUTH_DISABLED=true` with `HOST=0.0.0.0`), the app refuses to change keys.
@@ -174,7 +181,7 @@ that provider and requires both fields. The app never retries a failed request w
   Keep the app private. For remote use, put an HTTPS reverse proxy with login throttling in front.
   The browser sends the password on every request.
 - The database is **not encrypted**. It holds your transactions and, if you connect Saxo, its refresh token. Protect and
-  back up `server/data/` accordingly. API keys entered in Settings are in the same folder, also unencrypted.
+  back up `server/data/` accordingly. API keys entered in Settings are in the same folder, unencrypted unless you [choose a password](#api-keys).
 - Some features contact other services: exchange rates and share prices (Yahoo, or Finnhub with a key), Zerion
   (receives your wallet addresses) and Saxo.
 - With [budget AI](#budget-ai) enabled, categorisation and chat can send transaction details and questions

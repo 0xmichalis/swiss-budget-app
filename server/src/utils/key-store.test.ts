@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { config, configProblems } from '../config.js';
-import { API_KEY_NAMES, KEY_MAX_LENGTH, keyValue, readKeyFile, writeStoredKey } from './key-store.js';
+import { API_KEY_NAMES, KEY_MAX_LENGTH, encryptKeyFile, keyValue, openKeyFile, readKeyFile, writeStoredKey } from './key-store.js';
 import { redactText, safeError } from './safe-error.js';
 
 const SENTINEL = 'sentinel-key-0123456789';
@@ -65,7 +65,7 @@ describe('file', () => {
   });
 
   it('treats a missing file as no keys', () => {
-    expect(readKeyFile()).toEqual({ entries: {}, problem: null });
+    expect(readKeyFile()).toEqual({ entries: {}, protection: 'none', problem: null });
     expect(existsSync(file)).toBe(false);
   });
 
@@ -107,4 +107,66 @@ it('redacts stored keys from errors, also when the environment overrides them', 
   expect(redactText(`failed for ${SENTINEL}`)).toBe('failed for [REDACTED]');
   vi.stubEnv('ZERION_API_KEY', 'from-environment');
   expect(JSON.stringify(safeError(new Error(`${SENTINEL} from-environment`)))).not.toMatch(/sentinel|from-environment/);
+});
+
+describe('encryption', () => {
+  const PASSWORD = 'sentinel pässword';
+  /** A second copy of the module has no key in memory, like a new process. */
+  const restarted = async () => {
+    vi.resetModules();
+    return import('./key-store.js');
+  };
+
+  it('hides the keys on disk and unlocks them once per process', async () => {
+    writeStoredKey('ZERION_API_KEY', SENTINEL);
+    expect(await encryptKeyFile(PASSWORD)).toBe(true);
+    const first = readFileSync(file, 'utf8');
+    writeStoredKey('FINNHUB_API_KEY', `${SENTINEL}-2`);
+    const second = readFileSync(file, 'utf8');
+    expect(first + second).not.toMatch(/sentinel|_API_KEY/);
+    expect(JSON.parse(second).encrypted.nonce).not.toBe(JSON.parse(first).encrypted.nonce);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(config()).toMatchObject({ ZERION_API_KEY: SENTINEL, FINNHUB_API_KEY: `${SENTINEL}-2` });
+    expect(redactText(SENTINEL)).toBe('[REDACTED]');
+
+    const store = await restarted();
+    expect(store.readKeyFile()).toEqual({ entries: {}, protection: 'locked', problem: null });
+    expect(store.storedKeys()).toEqual({});
+    expect(() => store.writeStoredKey('ZERION_API_KEY', 'x')).toThrow('locked');
+    expect(await store.openKeyFile('sentinel password', 'unlock')).toBe(false);
+    expect(store.readKeyFile().protection).toBe('locked');
+    expect(readFileSync(file, 'utf8')).toBe(second);
+    // The same password typed with a combining accent.
+    expect(await store.openKeyFile(PASSWORD.normalize('NFD'), 'unlock')).toBe(true);
+    expect(store.storedKeys()).toEqual({ ZERION_API_KEY: SENTINEL, FINNHUB_API_KEY: `${SENTINEL}-2` });
+  });
+
+  it('goes back to a plain file only with the password', async () => {
+    writeStoredKey('ZERION_API_KEY', SENTINEL);
+    await encryptKeyFile(PASSWORD);
+    expect(await openKeyFile('wrong', 'decrypt')).toBe(false);
+    expect(readKeyFile().protection).toBe('unlocked');
+    expect(await openKeyFile(PASSWORD, 'decrypt')).toBe(true);
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ ZERION_API_KEY: SENTINEL });
+    expect(readKeyFile().protection).toBe('none');
+  });
+
+  it('keeps a key saved while encryption is being turned on', async () => {
+    const encrypting = encryptKeyFile(PASSWORD);
+    writeStoredKey('ZERION_API_KEY', SENTINEL);
+    await encrypting;
+    expect(readKeyFile()).toMatchObject({ protection: 'unlocked', entries: { ZERION_API_KEY: SENTINEL } });
+  });
+
+  it('rejects changed contents and unknown versions', async () => {
+    await encryptKeyFile(PASSWORD);
+    const { encrypted } = JSON.parse(readFileSync(file, 'utf8'));
+    writeFileSync(file, JSON.stringify({ encrypted: { ...encrypted, tag: Buffer.alloc(16).toString('base64') } }));
+    expect(readKeyFile().problem).toContain('not a valid key file');
+    expect(await openKeyFile(PASSWORD, 'unlock')).toBe(false);
+    for (const change of [{ version: 2 }, { tag: 'AAAA' }, { salt: '' }, { N: 2 }]) {
+      writeFileSync(file, JSON.stringify({ encrypted: { ...encrypted, ...change } }));
+      expect(readKeyFile().problem).toContain('not a valid key file');
+    }
+  });
 });

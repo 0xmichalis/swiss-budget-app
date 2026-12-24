@@ -1,35 +1,35 @@
 import { useState, type FormEvent } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiErrorMessage } from '@/api/client';
-import { fetchApiKeys, removeApiKey, saveApiKey, type ApiKey } from '@/api/settings';
+import { removeApiKey, saveApiKey, type ApiKey } from '@/api/settings';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-
-/** Pages that show whether a service is configured. */
-const AFFECTED = ['api-keys', 'settings', 'saxo', 'committee', 'crypto'];
+import { useApiKeys, useRefreshKeyStatus } from '@/hooks/useApiKeys';
+import { KeyProtection } from './KeyProtection';
 
 export function ApiKeys() {
-  const { data, isError } = useQuery({ queryKey: ['api-keys'], queryFn: fetchApiKeys });
+  const { data, isError } = useApiKeys();
+  const locked = data?.protection === 'locked';
 
   return (
     <div>
       <h2 className="mb-1 text-sm font-semibold text-stone-700">API Keys</h2>
       <p className="text-xs text-stone-500">
-        Changes apply immediately. Keys are stored unencrypted in <code>api-keys.json</code> next to the database and are
-        never shown again. For budget AI, also set the model and its address in <code>.env</code> (see the README).
+        Changes apply immediately. Keys are stored in <code>api-keys.json</code> next to the database and are never shown
+        again. For budget AI, also set the model and its address in <code>.env</code> (see the README).
       </p>
       {isError && <p role="alert" className="mt-3 text-sm text-rose-700">Could not load the API keys.</p>}
       {data?.blocked && <p role="alert" className="mt-3 text-sm text-amber-800">{data.blocked}</p>}
       <div className="mt-3 divide-y divide-stone-100 rounded-lg border border-stone-200 bg-white">
-        {data?.keys.map((key) => <ApiKeyRow key={key.name} apiKey={key} blocked={data.blocked !== null} />)}
+        {data?.keys.map((key) => <ApiKeyRow key={key.name} apiKey={key} blocked={data.blocked !== null} locked={locked} />)}
       </div>
+      {data && !data.blocked && !locked && <KeyProtection key={data.protection} encrypted={data.protection === 'unlocked'} />}
     </div>
   );
 }
 
-function ApiKeyRow({ apiKey, blocked }: { apiKey: ApiKey; blocked: boolean }) {
-  const queryClient = useQueryClient();
+function ApiKeyRow({ apiKey, blocked, locked }: { apiKey: ApiKey; blocked: boolean; locked: boolean }) {
+  const refresh = useRefreshKeyStatus();
   // The key stays in this field only. A React Query mutation would cache it as its variables.
   const [value, setValue] = useState('');
   const [busy, setBusy] = useState(false);
@@ -43,7 +43,7 @@ function ApiKeyRow({ apiKey, blocked }: { apiKey: ApiKey; blocked: boolean }) {
       await action();
       setValue('');
       setResult({ ok: true, text: done });
-      await Promise.all(AFFECTED.map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
+      await refresh();
     } catch (error) {
       setResult({ ok: false, text: apiErrorMessage(error) });
     } finally {
@@ -70,13 +70,13 @@ function ApiKeyRow({ apiKey, blocked }: { apiKey: ApiKey; blocked: boolean }) {
             // Keeps browsers from filling in the app's own login password.
             autoComplete="new-password"
             className="min-w-40 flex-1"
-            placeholder={source === 'app' ? '•••••••• (set)' : 'Not set'}
+            placeholder={locked ? 'Locked' : source === 'app' ? '•••••••• (set)' : 'Not set'}
             aria-describedby={`${name}-note`}
             value={value}
             onChange={(e) => setValue(e.target.value)}
-            disabled={blocked || busy}
+            disabled={blocked || locked || busy}
           />
-          <Button type="submit" variant="outline" disabled={blocked || busy || !value.trim()}>
+          <Button type="submit" variant="outline" disabled={blocked || locked || busy || !value.trim()}>
             {source === 'app' ? 'Replace' : 'Save'}
           </Button>
           {source === 'app' && (

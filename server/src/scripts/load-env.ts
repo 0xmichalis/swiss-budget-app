@@ -13,5 +13,8 @@ const { configProblems } = await import('../config.js');
 const { readKeyFile } = await import('../utils/key-store.js');
 for (const problem of configProblems()) console.warn(`Config: ${problem}`);
 // Not a configProblem: the app runs without these keys, and Settings explains what is wrong.
-const { problem: keyFileProblem } = readKeyFile();
+const { problem: keyFileProblem, protection } = readKeyFile();
 if (keyFileProblem) console.warn(`Config: ${keyFileProblem}`);
+if (protection === 'locked') {
+  console.warn('Config: The stored API keys are encrypted. The server can use them once you unlock them in the app; scripts cannot.');
+}

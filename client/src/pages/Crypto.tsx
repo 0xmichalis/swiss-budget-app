@@ -14,6 +14,7 @@ import {
   useSyncWallet,
   useWalletPositions,
 } from '@/hooks/useCrypto';
+import { useApiKeys } from '@/hooks/useApiKeys';
 import { formatCurrency } from '@/utils/formatCurrency';
 import { formatDate } from '@/utils/formatDate';
 import { cn } from '@/utils/cn';
@@ -331,6 +332,7 @@ export default function Crypto() {
   const { data: wallets = [], isLoading } = useCryptoWallets();
   const { data: portfolio } = useCryptoPortfolio();
   const { data: settings } = useQuery({ queryKey: ['settings'], queryFn: fetchSettings });
+  const locked = useApiKeys().data?.protection === 'locked';
   const [showAdd, setShowAdd] = useState(false);
 
   return (
@@ -345,7 +347,7 @@ export default function Crypto() {
       }
     >
       <div className="flex flex-col gap-6">
-        {settings?.features.zerionEnabled === false && (
+        {settings?.features.zerionEnabled === false && !locked && (
           <Alert className="border-amber-200 bg-amber-50 text-amber-900">
             <AlertTriangle />
             <AlertTitle>Zerion API key not set</AlertTitle>

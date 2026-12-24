@@ -31,7 +31,7 @@ const spies = (['info', 'warn', 'error'] as const).map((level) => vi.spyOn(logge
 /** Everything the server answered or logged during a test. */
 let output: string[];
 
-async function send(method: 'get' | 'put' | 'delete', path: string, body?: object | string) {
+async function send(method: 'get' | 'post' | 'put' | 'delete', path: string, body?: object | string) {
   const req = request(app)[method](path);
   const res = await (body === undefined ? req : req.type('json').send(body));
   output.push(res.text, JSON.stringify(res.headers));
@@ -170,6 +170,55 @@ describe('refusals', () => {
       expect(res.body.error.code).toBe('KEY_FILE_UNUSABLE');
     }
     expect(readFileSync(file, 'utf8')).toBe(damaged);
+  });
+});
+
+describe('encryption', () => {
+  const PASSWORD = 'sentinel-password';
+  const protect = (action: string, password: unknown) => send('post', `/api/settings/keys/${action}`, { password });
+
+  it('turns on, stays usable, and turns off with the password', async () => {
+    await put('ZERION_API_KEY', SENTINEL);
+    expect((await protect('unlock', PASSWORD)).body.error.code).toBe('WRONG_PROTECTION');
+    for (const bad of ['x'.repeat(11), 'x'.repeat(1025), null]) {
+      expect((await protect('encrypt', bad)).body.error.code).toBe('INVALID_PASSWORD');
+    }
+    expect((await protect('encrypt', PASSWORD)).body.data.protection).toBe('unlocked');
+    expect((await protect('encrypt', PASSWORD)).status).toBe(409);
+    expect(readFileSync(file, 'utf8')).not.toContain('sentinel');
+    expect(await status('ZERION_API_KEY')).toBe('app');
+    expect((await put('ZERION_API_KEY', `${SENTINEL}-2`)).status).toBe(200);
+
+    // Not 401, which would make the browser ask for the app's own login again.
+    expect((await protect('decrypt', 'wrong')).status).toBe(403);
+    expect((await protect('decrypt', PASSWORD)).body.data.protection).toBe('none');
+    expect(readFileSync(file, 'utf8')).toContain(`${SENTINEL}-2`);
+  });
+
+  it('refuses changes while locked, checks one password at a time and unlocks', async () => {
+    await put('ZERION_API_KEY', SENTINEL);
+    // Encrypted by another process, so this one has no key for it.
+    execFileSync(process.execPath, ['--import', 'tsx', '-e',
+      `import('./src/utils/key-store.ts').then((s) => s.encryptKeyFile('${PASSWORD}'))`], { env: process.env, timeout: 10_000 });
+    const { body } = await send('get', '/api/settings/keys');
+    expect(body.data).toMatchObject({ protection: 'locked', blocked: null });
+    expect((await send('get', '/api/settings')).body.data.features.zerionEnabled).toBe(false);
+    for (const res of [await put('ZERION_API_KEY', SENTINEL), await remove('ZERION_API_KEY')]) {
+      expect(res.body.error.code).toBe('KEYS_LOCKED');
+    }
+    const codes = (await Promise.all([protect('unlock', 'wrong'), protect('unlock', 'wrong')])).map((r) => r.status);
+    expect(codes.sort()).toEqual([403, 429]);
+    expect((await protect('unlock', PASSWORD)).body.data.protection).toBe('unlocked');
+    expect(await status('ZERION_API_KEY')).toBe('app');
+  }, 25_000);
+
+  it('refuses passwords on an open listener without a login', async () => {
+    vi.stubEnv('HOST', '0.0.0.0');
+    vi.stubEnv('AUTH_DISABLED', 'true');
+    for (const action of ['encrypt', 'unlock', 'decrypt']) {
+      expect((await protect(action, PASSWORD)).body.error.code).toBe('OPEN_TO_NETWORK');
+    }
+    expect(existsSync(file)).toBe(false);
   });
 });
 

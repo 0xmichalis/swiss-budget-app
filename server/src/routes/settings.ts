@@ -4,7 +4,7 @@ import * as schema from '../db/schema.js';
 import { desc } from 'drizzle-orm';
 import * as llm from '../services/llm.service.js';
 import { annualLimitFor } from '../services/pillar3a.service.js';
-import { apiKeyStatus, removeApiKey, setApiKey } from '../services/api-keys.service.js';
+import { apiKeyStatus, changeProtection, removeApiKey, setApiKey } from '../services/api-keys.service.js';
 import { config } from '../config.js';
 
 const router = Router();
@@ -37,6 +37,12 @@ router.get('/', async (_req, res) => {
 router.get('/keys', (_req, res) => {
   res.json({ success: true, data: apiKeyStatus() });
 });
+
+for (const action of ['encrypt', 'unlock', 'decrypt'] as const) {
+  router.post(`/keys/${action}`, async (req, res) => {
+    res.json({ success: true, data: await changeProtection(action, req.body?.password) });
+  });
+}
 
 router.put('/keys/:name', (req, res) => {
   res.json({ success: true, data: setApiKey(req.params.name, req.body?.value) });
