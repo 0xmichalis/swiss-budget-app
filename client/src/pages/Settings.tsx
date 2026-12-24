@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Key,
   Download,
@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import { ApiKeys } from '@/components/settings/ApiKeys';
 import { PageLayout } from '@/components/layout/PageLayout';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { fetchSettings, fetchFxRates, fetchSaxoStatus } from '@/api/settings';
 import { formatCurrency } from '@/utils/formatCurrency';
 import { formatDate } from '@/utils/formatDate';
@@ -20,6 +20,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table';
 import { toLocalIsoDate } from '@/utils/formatDate';
+import { isSaxoConnected, saxoStatusPollInterval } from '@/utils/saxoConnect';
 
 // ---- Accounts Tab ----
 interface BankAccount {
@@ -95,8 +96,20 @@ function ApiKeysTab() {
     queryKey: ['settings'],
     queryFn: fetchSettings,
   });
-  const { data: saxo } = useQuery({ queryKey: ['saxo'], queryFn: fetchSaxoStatus });
-  const saxoConnected = saxo?.connected && !saxo.refreshTokenExpired;
+  const queryClient = useQueryClient();
+  // Saxo's sign-in finishes on another tab, so watch for the connection instead of asking for a reload.
+  const [saxoWaitingSince, setSaxoWaitingSince] = useState<number | null>(null);
+  const { data: saxo } = useQuery({
+    queryKey: ['saxo'],
+    queryFn: fetchSaxoStatus,
+    refetchInterval: (query) => saxoStatusPollInterval(query.state.data, saxoWaitingSince, Date.now()),
+    refetchIntervalInBackground: true,
+  });
+  const saxoConnected = isSaxoConnected(saxo);
+  useEffect(() => {
+    // The sign-in also synced holdings and balances. Polling stops by itself once connected.
+    if (saxoWaitingSince !== null && saxoConnected) void queryClient.invalidateQueries();
+  }, [saxoConnected, saxoWaitingSince, queryClient]);
   const features = settings?.features;
   const chatGpt = features?.aiProvider === 'chatgpt';
   const provider = chatGpt ? 'ChatGPT plan' : features?.aiProvider === 'openai-compatible' ? 'OpenAI-compatible' : 'Ollama';
@@ -138,8 +151,16 @@ function ApiKeysTab() {
         </div>
         {saxo?.connectUrl && !saxoConnected && (
           <p className="mt-2 text-xs text-stone-500">
-            <a href={saxo.connectUrl} target="_blank" rel="noopener noreferrer" className="underline">Connect to Saxo</a>{' '}
-            to give the app read access, then reload this page.
+            <a
+              href={saxo.connectUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline"
+              onClick={() => setSaxoWaitingSince(Date.now())}
+            >
+              Connect to Saxo
+            </a>{' '}
+            to give the app read access. This page updates once you have signed in.
           </p>
         )}
       </div>
