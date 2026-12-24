@@ -1,8 +1,8 @@
 import Database from 'better-sqlite3';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterAll, expect, it } from 'vitest';
 
 const folder = mkdtempSync(join(tmpdir(), 'budget-backup-'));
@@ -18,14 +18,16 @@ function backup(source = path) {
   }).trim();
 }
 
-it('restores committed WAL data and preserves earlier backups', () => {
+it('restores committed WAL data, preserves earlier backups and leaves out API keys', () => {
   const db = new Database(path);
   try {
     db.pragma('journal_mode = WAL');
     db.exec('CREATE TABLE entries (amount INTEGER)');
     db.pragma('wal_checkpoint(TRUNCATE)');
     db.exec('INSERT INTO entries VALUES (42)');
+    writeFileSync(join(folder, 'api-keys.json'), '{}');
     const first = backup();
+    expect(readdirSync(dirname(first))).toEqual(['budget.db']);
     db.exec('INSERT INTO entries VALUES (10)');
     const second = backup();
     expect(second).not.toBe(first);

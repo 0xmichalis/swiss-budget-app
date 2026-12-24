@@ -3,6 +3,7 @@ import { BrowserRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Menu } from 'lucide-react';
 import { Sidebar } from '@/components/layout/Sidebar';
+import { UnlockKeys } from '@/components/settings/UnlockKeys';
 import { DateProvider } from '@/contexts/DateContext';
 import { Button } from '@/components/ui/button';
 import { AppRouter } from './Router';
@@ -58,6 +59,7 @@ export default function App() {
               </div>
 
               <main className="min-h-screen">
+                <UnlockKeys />
                 <AppRouter />
               </main>
             </div>

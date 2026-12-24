@@ -1,5 +1,6 @@
 /**
- * Single source of truth for environment configuration.
+ * Single source of truth for configuration: the environment, plus the API keys stored by
+ * Settings (utils/key-store.ts) where the environment leaves them blank.
  *
  * Every variable the server and CLI scripts read is declared here
  * with its type, default and meaning. Values are parsed lazily on each `config()` call
@@ -10,6 +11,7 @@
  * again before opening a listener and refuses to start on invalid settings.
  */
 import { z } from 'zod';
+import { storedKeys } from './utils/key-store.js';
 
 const bool = z
   .enum(['true', 'false', '1', '0', ''])
@@ -71,14 +73,16 @@ const schema = z.object({
 
 export type Config = z.infer<typeof schema>;
 
-/** Parsed view of the current environment. Invalid values fall back to defaults; see configProblems. */
+/** Parsed view of the current settings. Invalid values fall back to defaults; see configProblems. */
 export function config(): Config {
-  const parsed = schema.safeParse(process.env);
+  // Copying all of process.env is slow, and this runs several times per request.
+  const env = Object.fromEntries(Object.keys(schema.shape).map((k) => [k, process.env[k]]));
+  const source = { ...env, ...storedKeys() };
+  const parsed = schema.safeParse(source);
   if (parsed.success) return parsed.data;
   // Drop only the invalid keys so one bad value doesn't take down unrelated features.
   const bad = new Set(parsed.error.issues.map((i) => String(i.path[0])));
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !bad.has(k)));
-  return schema.parse(env);
+  return schema.parse(Object.fromEntries(Object.entries(source).filter(([k]) => !bad.has(k))));
 }
 
 /** Problems with the current environment, as human-readable lines. Empty = OK. */
@@ -101,12 +105,19 @@ export function isLoopbackBind(host: string): boolean {
   return ['127.0.0.1', '::1', 'localhost'].includes(host.toLowerCase());
 }
 
-/** Do not rely on a request's Host header to limit access to the local machine. */
+/**
+ * True when other machines can reach the server without a password.
+ * Do not rely on a request's Host header to limit access to the local machine.
+ */
+export function openToNetwork(c: Config): boolean {
+  return !isLoopbackBind(c.HOST) && (!c.AUTH_USERNAME || !c.AUTH_PASSWORD);
+}
+
 export function serverConfig(): Config {
   // load-env already printed the individual configuration problems.
   if (configProblems().length) throw new Error('Invalid server configuration');
   const c = config();
-  if (!isLoopbackBind(c.HOST) && !c.AUTH_DISABLED && (!c.AUTH_USERNAME || !c.AUTH_PASSWORD)) {
+  if (openToNetwork(c) && !c.AUTH_DISABLED) {
     throw new Error('Set AUTH_USERNAME and AUTH_PASSWORD before listening outside loopback');
   }
   return c;

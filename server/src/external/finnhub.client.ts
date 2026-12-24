@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { config } from '../config.js';
 import { logger } from '../utils/logger.js';
 
 const FINNHUB_BASE = 'https://finnhub.io/api/v1';
@@ -38,11 +39,11 @@ export interface TickerMapping {
 }
 
 class FinnhubClient {
-  private apiKey: string;
   private lastRequestTime = 0;
 
-  constructor() {
-    this.apiKey = process.env.FINNHUB_API_KEY || '';
+  /** Read on each use, because the key can change while the server runs. Encoded for a query string. */
+  private get apiKey(): string {
+    return encodeURIComponent(config().FINNHUB_API_KEY ?? '');
   }
 
   /** Fetch live quote for a ticker symbol. */

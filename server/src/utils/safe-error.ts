@@ -1,8 +1,10 @@
+import { readKeyFile } from './key-store.js';
+
 /** Request objects may contain credentials in URLs, headers and bodies. Never serialize them. */
 export function redactText(value: string): string {
   let text = value.replace(/([?&](?:api_?key|access_token|refresh_token|token)=)[^&\s"']+/gi, '$1[REDACTED]')
     .replace(/(Bearer\s+)[A-Za-z0-9._~+/-]+/gi, '$1[REDACTED]');
-  for (const [name,secret] of Object.entries(process.env)) {
+  for (const [name,secret] of [...Object.entries(process.env), ...Object.entries(readKeyFile().entries)]) {
     if (/(?:KEY|TOKEN|SECRET|PASSWORD)/i.test(name) && secret && secret.length >= 8) text = text.split(secret).join('[REDACTED]');
   }
   return text;

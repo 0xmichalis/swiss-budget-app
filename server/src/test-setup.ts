@@ -1,3 +1,9 @@
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+// Never read the developer's own database or stored API keys. Tests that need a database make one.
+process.env.DATABASE_PATH = join(tmpdir(), 'swiss-budget-app-tests-no-such-folder', 'test.db');
+
 /**
  * Global test setup.
  *

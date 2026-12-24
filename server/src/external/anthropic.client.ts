@@ -12,7 +12,7 @@ export function anthropicEnabled(): boolean {
 function toAppError(err: unknown): unknown {
   if (err instanceof AppError) return err;
   // Not 401: the browser would take that as a wrong password for this app.
-  if (err instanceof Anthropic.AuthenticationError) return new AppError('ANTHROPIC_AUTH', 'Anthropic rejected ANTHROPIC_API_KEY.', 502);
+  if (err instanceof Anthropic.AuthenticationError) return new AppError('ANTHROPIC_AUTH', 'Anthropic rejected the API key. Check it under API Keys in Settings.', 502);
   if (err instanceof Anthropic.RateLimitError) return new AppError('ANTHROPIC_RATE_LIMIT', 'Anthropic rate limit reached. Try again in a few minutes.', 503);
   if (err instanceof Anthropic.APIConnectionError) return new AppError('ANTHROPIC_UNREACHABLE', 'Could not reach Anthropic.', 502);
   if (err instanceof Anthropic.APIError) return new AppError('ANTHROPIC_ERROR', `Anthropic returned an error: ${err.message}`, 502);
@@ -23,7 +23,7 @@ function toAppError(err: unknown): unknown {
 /** Ask for an answer that matches `schema`. */
 export async function askForJson<T extends z.ZodType>(req: { system: string; user: string; schema: T }): Promise<{ value: z.infer<T>; modelId: string }> {
   const { ANTHROPIC_API_KEY: apiKey, COMMITTEE_MODEL: model } = config();
-  if (!apiKey) throw new AppError('COMMITTEE_DISABLED', 'Set ANTHROPIC_API_KEY to use the committee.', 409);
+  if (!apiKey) throw new AppError('COMMITTEE_DISABLED', 'Add an Anthropic key under API Keys in Settings to use the committee.', 409);
   try {
     const response = await new Anthropic({ apiKey }).beta.messages.parse({
       model,

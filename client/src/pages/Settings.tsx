@@ -7,9 +7,10 @@ import {
   CheckCircle2,
   XCircle,
 } from 'lucide-react';
+import { ApiKeys } from '@/components/settings/ApiKeys';
 import { PageLayout } from '@/components/layout/PageLayout';
 import { useQuery } from '@tanstack/react-query';
-import { fetchSettings, fetchFxRates } from '@/api/settings';
+import { fetchSettings, fetchFxRates, fetchSaxoStatus } from '@/api/settings';
 import { formatCurrency } from '@/utils/formatCurrency';
 import { formatDate } from '@/utils/formatDate';
 import { api } from '@/api/client';
@@ -94,6 +95,8 @@ function ApiKeysTab() {
     queryKey: ['settings'],
     queryFn: fetchSettings,
   });
+  const { data: saxo } = useQuery({ queryKey: ['saxo'], queryFn: fetchSaxoStatus });
+  const saxoConnected = saxo?.connected && !saxo.refreshTokenExpired;
   const features = settings?.features;
   const provider = features?.aiProvider === 'openai-compatible' ? 'OpenAI-compatible' : 'Ollama';
   return (
@@ -105,6 +108,7 @@ function ApiKeysTab() {
             { label: 'Finnhub (price data)', enabled: features?.finnhubEnabled },
             { label: 'Zerion (crypto positions)', enabled: features?.zerionEnabled },
             { label: 'Kraken (balances)', enabled: features?.krakenEnabled, status: 'Configured' },
+            { label: 'Saxo (broker holdings)', enabled: saxoConnected, status: 'Connected', off: saxo?.configured ? 'Not connected' : undefined },
             {
               label: features?.aiEnabled && features.aiModel ? `${provider} · ${features.aiModel}` : `${provider} (AI)`,
               enabled: features?.aiEnabled,
@@ -119,28 +123,26 @@ function ApiKeysTab() {
               {item.enabled ? (
                 <span className="flex items-center gap-1.5 text-xs font-medium text-emerald-600">
                   <CheckCircle2 className="size-3.5" />
-                  {item.status ?? 'Connected'}
+                  {item.status ?? 'Configured'}
                 </span>
               ) : (
                 <span className="flex items-center gap-1.5 text-xs font-medium text-stone-400">
                   <XCircle className="size-3.5" />
-                  Not configured
+                  {item.off ?? 'Not configured'}
                 </span>
               )}
             </div>
           ))}
         </div>
+        {saxo?.configured && !saxoConnected && (
+          <p className="mt-2 text-xs text-stone-500">
+            <a href="/api/saxo/connect" target="_blank" rel="noopener noreferrer" className="underline">Connect to Saxo</a>{' '}
+            to give the app read access, then reload this page.
+          </p>
+        )}
       </div>
 
-      <div>
-        <h2 className="mb-1 text-sm font-semibold text-stone-700">Configure Services</h2>
-        <p className="text-xs text-stone-500">
-          Set <code>FINNHUB_API_KEY</code>, <code>ZERION_API_KEY</code>, or <code>KRAKEN_API_KEY</code> with{' '}
-          <code>KRAKEN_API_SECRET</code> in <code>.env</code> (<code>.env.docker</code>{' '}
-          for Docker). For AI, set <code>OLLAMA_URL</code> or both <code>OPENAI_COMPATIBLE_BASE_URL</code> and{' '}
-          <code>OPENAI_COMPATIBLE_MODEL</code>. Restart the server after changing settings.
-        </p>
-      </div>
+      <ApiKeys />
 
       {/* Exchange rates */}
       <FxRatesSection />
@@ -249,6 +251,7 @@ function ExportTab() {
           Use the backup command in the README to create a complete SQLite snapshot.
           Copying the database file alone can miss recent transactions.
           Keep backups encrypted because they include financial data and any linked Saxo tokens.
+          They leave out API keys entered in Settings, so keep those somewhere safe too.
         </p>
       </div>
     </div>

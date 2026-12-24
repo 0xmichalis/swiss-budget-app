@@ -71,7 +71,7 @@ router.get('/connect', (req, res, next) => {
     if (!saxoClient.isConfigured()) {
       throw new AppError(
         'SAXO_NOT_CONFIGURED',
-        'Set SAXO_APP_KEY and SAXO_APP_SECRET in .env first (register an app at developer.saxo).',
+        'Add the Saxo app key and secret under API Keys in Settings first (register an app at developer.saxo).',
         400
       );
     }

@@ -4,12 +4,14 @@ import * as schema from '../db/schema.js';
 import { desc } from 'drizzle-orm';
 import * as llm from '../services/llm.service.js';
 import { annualLimitFor } from '../services/pillar3a.service.js';
+import { apiKeyStatus, changeProtection, removeApiKey, setApiKey } from '../services/api-keys.service.js';
 import { config } from '../config.js';
 import { isKrakenConfigured } from '../external/kraken.client.js';
 
 const router = Router();
 
 router.get('/', async (_req, res) => {
+  const c = config();
   const model = llm.modelSettings();
   const aiModelListed = await llm.isAvailable();
   const ollama = model.aiProvider === 'ollama';
@@ -20,18 +22,36 @@ router.get('/', async (_req, res) => {
       pillar3aAnnualLimit: annualLimitFor(new Date().getFullYear()).limit,
       baseCurrency: 'CHF',
       features: {
-        zerionEnabled: !!process.env.ZERION_API_KEY,
+        zerionEnabled: !!c.ZERION_API_KEY,
         krakenEnabled: isKrakenConfigured(),
-        finnhubEnabled: !!process.env.FINNHUB_API_KEY,
+        finnhubEnabled: !!c.FINNHUB_API_KEY,
         ...model,
         aiModelListed,
         ollamaEnabled: ollama && model.aiEnabled,
-        ollamaModel: config().OLLAMA_MODEL,
-        ollamaLocalOnly: !config().OLLAMA_ALLOW_REMOTE,
+        ollamaModel: c.OLLAMA_MODEL,
+        ollamaLocalOnly: !c.OLLAMA_ALLOW_REMOTE,
         ollamaAvailable: ollama && aiModelListed,
       },
     },
   });
+});
+
+router.get('/keys', (_req, res) => {
+  res.json({ success: true, data: apiKeyStatus() });
+});
+
+for (const action of ['encrypt', 'unlock', 'decrypt'] as const) {
+  router.post(`/keys/${action}`, async (req, res) => {
+    res.json({ success: true, data: await changeProtection(action, req.body?.password) });
+  });
+}
+
+router.put('/keys/:name', (req, res) => {
+  res.json({ success: true, data: setApiKey(req.params.name, req.body?.value) });
+});
+
+router.delete('/keys/:name', (req, res) => {
+  res.json({ success: true, data: removeApiKey(req.params.name) });
 });
 
 // Exchange rates endpoint — also mounted at /api/fx/rates via the fx prefix

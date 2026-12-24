@@ -2,6 +2,7 @@ import type { Request, Response, NextFunction } from 'express';
 import type { ApiResponse } from '../types/index.js';
 import multer from 'multer';
 import { logger } from '../utils/logger.js';
+import { redactText } from '../utils/safe-error.js';
 
 export class AppError extends Error {
   constructor(
@@ -35,7 +36,9 @@ export function errorHandler(
   _next: NextFunction,
 ): void {
   err = toAppError(err);
-  if (err instanceof AppError && err.statusCode < 500) logger.warn({ code: err.code }, err.message);
+  // Some messages quote an upstream service, which may repeat the key it was sent.
+  const message = redactText(err.message);
+  if (err instanceof AppError && err.statusCode < 500) logger.warn({ code: err.code }, message);
   else logger.error({ err }, 'Unhandled error');
 
   if (err instanceof AppError) {
@@ -43,7 +46,7 @@ export function errorHandler(
       success: false,
       error: {
         code: err.code,
-        message: err.message,
+        message,
         details: err.details,
       },
     };

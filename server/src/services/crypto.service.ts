@@ -1,6 +1,7 @@
 import { db } from '../db/connection.js';
 import * as schema from '../db/schema.js';
 import { eq, gt } from 'drizzle-orm';
+import { config } from '../config.js';
 import { AppError } from '../middleware/error-handler.js';
 import { logger } from '../utils/logger.js';
 import { getPortfolio as fetchZerionPortfolio, getPositions as fetchZerionPositions } from '../external/zerion.client.js';
@@ -49,7 +50,7 @@ export async function deleteWallet(id: number) {
 }
 
 function requireZerionKey(): void {
-  if (!process.env.ZERION_API_KEY) {
+  if (!config().ZERION_API_KEY) {
     throw new AppError('ZERION_NOT_CONFIGURED', 'Zerion API key not set. See Settings → API Keys to add it.', 503);
   }
 }

@@ -15,7 +15,7 @@ router.get('/status', (_req, res) => {
 router.post('/sync', async (_req, res, next) => {
   try {
     if (!isIbkrConfigured()) {
-      throw new AppError('IBKR_NOT_CONFIGURED', 'Set IBKR_FLEX_TOKEN and IBKR_FLEX_QUERY_ID in .env first', 400);
+      throw new AppError('IBKR_NOT_CONFIGURED', 'The IBKR Flex token or query ID is not set. See Settings → API Keys to add them.', 400);
     }
     res.json({ success: true, data: await syncIbkrPortfolio() });
   } catch (err) {

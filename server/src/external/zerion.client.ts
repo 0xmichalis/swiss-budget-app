@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { config } from '../config.js';
 
 export interface ZerionPortfolio {
   totalValueChf: number;
@@ -87,7 +88,7 @@ let queue: Promise<unknown> = Promise.resolve();
 let lastRequestAt = 0;
 
 function authHeaders(): Record<string, string> {
-  const apiKey = process.env.ZERION_API_KEY;
+  const apiKey = config().ZERION_API_KEY;
   if (!apiKey) throw new Error('ZERION_API_KEY not configured');
   return {
     Authorization: `Basic ${Buffer.from(`${apiKey}:`).toString('base64')}`,

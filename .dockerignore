@@ -15,5 +15,6 @@
 .env
 .env.*
 server/config/*.local.json
+**/api-keys.json*
 server/data
 server/uploads

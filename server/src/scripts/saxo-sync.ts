@@ -13,6 +13,7 @@
  * account holds a fake $100k book and writing it would corrupt real holdings.
  */
 import './load-env.js';
+import { safeError } from '../utils/safe-error.js';
 import { saxoClient, SaxoNotConnectedError } from '../external/saxo.client.js';
 import {
   syncSaxoPortfolio,
@@ -43,7 +44,7 @@ async function main() {
     console.log(`  last refreshed:              ${status.lastRefreshedAt ?? 'never'}`);
     if (status.lastError) console.log(`  last error:                  ${status.lastError}`);
     if (!status.configured) {
-      console.log('\n  Set SAXO_APP_KEY and SAXO_APP_SECRET in .env, then visit');
+      console.log('\n  Add the Saxo app key and secret under API Keys in Settings, then visit');
       console.log('  http://localhost:3001/api/saxo/connect once to authorise.\n');
     } else if (!status.connected) {
       console.log('\n  Visit http://localhost:3001/api/saxo/connect once to authorise.\n');
@@ -54,7 +55,7 @@ async function main() {
   }
 
   if (!status.configured) {
-    console.error('Saxo is not configured — set SAXO_APP_KEY and SAXO_APP_SECRET in .env.');
+    console.error('Saxo is not configured — add the app key and secret under API Keys in Settings.');
     process.exit(1);
   }
 
@@ -130,6 +131,7 @@ main().catch((err) => {
     console.error(`\n${err.message}\n`);
     process.exit(2);
   }
-  console.error(err);
+  // The raw error can hold the request with its Authorization header.
+  console.error(safeError(err));
   process.exit(1);
 });

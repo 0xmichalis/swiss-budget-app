@@ -29,6 +29,7 @@ import * as schema from '../db/schema.js';
 import { eq } from 'drizzle-orm';
 import { logger } from '../utils/logger.js';
 import { config } from '../config.js';
+import { redactText } from '../utils/safe-error.js';
 
 const ENVIRONMENTS = {
   live: {
@@ -60,14 +61,12 @@ export interface SaxoConfig {
 }
 
 export function loadSaxoConfig(): SaxoConfig | null {
-  const appKey = process.env.SAXO_APP_KEY;
-  const appSecret = process.env.SAXO_APP_SECRET;
+  const { SAXO_APP_KEY: appKey, SAXO_APP_SECRET: appSecret, SAXO_ENVIRONMENT: environment, SAXO_REDIRECT_URI } = config();
   if (!appKey || !appSecret) return null;
-  const environment: SaxoEnvironment = config().SAXO_ENVIRONMENT;
   return {
     appKey,
     appSecret,
-    redirectUri: process.env.SAXO_REDIRECT_URI || 'http://localhost:3001/api/saxo/callback',
+    redirectUri: SAXO_REDIRECT_URI ?? 'http://localhost:3001/api/saxo/callback',
     environment,
   };
 }
@@ -105,7 +104,7 @@ class SaxoClient {
     const cfg = loadSaxoConfig();
     if (!cfg) {
       throw new SaxoNotConnectedError(
-        'SAXO_APP_KEY / SAXO_APP_SECRET are not set in .env — register an app at developer.saxo first.'
+        'The Saxo app key and secret are not set. Register an app at developer.saxo, then add them under API Keys in Settings.'
       );
     }
     return cfg;
@@ -146,6 +145,7 @@ class SaxoClient {
     const cfg = this.config();
     // Credentials go in the Basic header rather than the body — Saxo accepts
     // both, and this keeps the secret out of any body logging.
+    let token: TokenResponse;
     const basic = Buffer.from(`${cfg.appKey}:${cfg.appSecret}`).toString('base64');
     try {
       const { data } = await this.http.post<TokenResponse>(`${this.urls().auth}/token`, body, {
@@ -154,14 +154,21 @@ class SaxoClient {
           'Content-Type': 'application/x-www-form-urlencoded',
         },
       });
-      return data;
+      token = data;
     } catch (err) {
       const detail =
         err instanceof AxiosError
           ? `${err.response?.status} ${JSON.stringify(err.response?.data ?? {})}`
           : String(err);
-      throw new Error(`Saxo token request failed: ${detail}`, { cause: err });
+      // eslint-disable-next-line preserve-caught-error -- the original error contains the app secret.
+      throw new Error(`Saxo token request failed: ${redactText(detail)}`);
     }
+    const now = loadSaxoConfig();
+    if (now?.appKey !== cfg.appKey || now.appSecret !== cfg.appSecret) {
+      // disconnect() already ran; storing these tokens would bring the old app's connection back.
+      throw new Error('The Saxo app key or secret changed during the request');
+    }
+    return token;
   }
 
   private async persistTokens(token: TokenResponse): Promise<void> {
@@ -180,6 +187,11 @@ class SaxoClient {
       .insert(schema.saxoTokens)
       .values({ id: TOKEN_ROW_ID, ...row })
       .onConflictDoUpdate({ target: schema.saxoTokens.id, set: row });
+  }
+
+  /** Forget the tokens: Saxo issues them to one app, so they are useless once its key or secret changes. */
+  disconnect(): void {
+    db.delete(schema.saxoTokens).run();
   }
 
   async getStatus(): Promise<{

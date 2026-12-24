@@ -144,7 +144,7 @@ const running = new Set<string>();
 
 /** One model call per role. All of them must succeed: a partial committee is never saved. */
 export async function rateHolding(key: string, notes = ''): Promise<void> {
-  if (!anthropicEnabled()) throw new AppError('COMMITTEE_DISABLED', 'Set ANTHROPIC_API_KEY to use the committee.', 409);
+  if (!anthropicEnabled()) throw new AppError('COMMITTEE_DISABLED', 'Add an Anthropic key under API Keys in Settings to use the committee.', 409);
   // Claimed before the first await, so a double click cannot pay twice.
   if (running.has(key)) throw new AppError('ALREADY_RUNNING', 'This holding is already being rated.', 409);
   running.add(key);

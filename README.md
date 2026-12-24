@@ -80,6 +80,8 @@ docker compose exec app node dist/scripts/backup.js
 The command prints the new snapshot path. Each run creates a private directory next to the
 configured database (`server/data/` by default, mounted at `/app/server/data/` in Docker).
 Store the snapshot on separate encrypted storage. It includes any linked Saxo tokens.
+It does not include [API keys entered in Settings](#api-keys). After a restore, enter them again or
+copy `api-keys.json` yourself and run `chmod 600` on the copy.
 Check the latest imported transactions and balances in an isolated restore before relying on it.
 
 ## Configuration
@@ -95,13 +97,38 @@ Check the latest imported transactions and balances in an isolated restore befor
 - **Property and Pillar 3a** (optional): copy `server/config/property.example.json` to `property.local.json`, fill it
   in, then run `pnpm --filter server script src/db/seed-mortgage.ts` and `src/db/seed-pillar3a.ts`. You can also enter
   the figures in the app.
-- For the optional **Saxo** integration, register a read-only app in the Saxo developer portal and set the
-  `SAXO_*` values. Open `/api/saxo/connect` on the hostname in `SAXO_REDIRECT_URI` and finish consent in
-  the same browser within ten minutes. Starting again replaces the pending consent in that browser.
+- For the optional **Saxo** integration, register a read-only app in the Saxo developer portal, enter its key and
+  secret under [API Keys](#api-keys) and set the other `SAXO_*` values. Open `/api/saxo/connect` on the
+  hostname in `SAXO_REDIRECT_URI` and finish consent in the same browser within ten minutes. Starting again
+  replaces the pending consent in that browser.
 - For optional **Kraken** balances, create an API key with only the `Funds permissions - Query` permission. Leave trading,
-  withdrawal and every other permission off. Set `KRAKEN_API_KEY` and `KRAKEN_API_SECRET`, restart the server, then press
+  withdrawal and every other permission off. Enter the key and secret under [API Keys](#api-keys), then press
   **Sync** on the Crypto page. Coins count as crypto and fiat as cash. If you entered your Kraken balance as a manual account
   before, set its `currentBalance` to 0 with `PATCH /api/accounts/:id` so it is not counted twice.
+
+### API keys
+
+Enter the Finnhub, Zerion, Kraken, Anthropic, OpenAI-compatible, Saxo and Interactive Brokers keys under **Settings → API Keys**. Changes apply
+at once, also to scripts, without a restart.
+
+- **A key set in the environment wins.** Settings shows it as set there and does not change it. Leave the
+  variable blank to use the key entered in the app.
+- **The keys are not encrypted unless you choose it.** They are in `api-keys.json` next to the database (`server/data/` by default),
+  readable only by the user that runs the server, like a private `.env`. The app never shows them again.
+- **Encryption (optional):** choose a password of at least 12 characters under **Encrypt with a password**. The app then
+  asks for it after every restart. Until you enter it, services that need a stored key are off and the rest of the
+  app works. Scripts such as `saxo-sync.ts` cannot use encrypted keys; set theirs in the environment.
+  - A forgotten password cannot be reset. Stop the app, delete `api-keys.json` and enter the keys again.
+  - This protects the file, for example in a copied folder. It does not protect against someone who controls the
+    running server. The database and its Saxo tokens stay unencrypted, and older plaintext copies of the
+    file can survive on the disk or in backups, so replace keys that may have been exposed.
+- **They are not in database backups.** See [Database backups](#database-backups).
+- **Damaged file:** the app ignores the stored keys, says so in Settings and refuses changes until you repair or delete the file.
+- **Without a password on an open address** (`AUTH_DISABLED=true` with `HOST=0.0.0.0`), the app refuses to change keys.
+- **Saxo:** changing or removing the app key or secret deletes the stored Saxo tokens. Connect again afterwards.
+
+Addresses, models, access and remote-use settings stay in the environment, so nobody can use the app to send
+a stored key to another server.
 
 ## Interactive Brokers
 
@@ -117,7 +144,7 @@ The app reads positions and cash from a Flex report, which cannot place orders. 
 2. Set the format to **XML**, models to **Optional**, the period to **Last Business Day** and the date format to
    **yyyyMMdd**. Leave a breakout by day off.
 3. Enable the **Flex Web Service** and generate a token. It expires after six hours unless you choose a longer validity.
-4. Set `IBKR_FLEX_TOKEN` and `IBKR_FLEX_QUERY_ID` in `.env`, restart the server and press **Sync IBKR** on the Investments page.
+4. Enter the token and the query ID under [API Keys](#api-keys) and press **Sync IBKR** on the Investments page.
 
 To sync on a schedule, send `POST /api/ibkr/sync`. Snapshots carry the date of the report. A report that fails or lacks
 a section or field changes nothing, and the message says what to fix. Without an exchange rate, positions count as 0
@@ -130,8 +157,8 @@ Four AI roles rate a holding: Quality and value, Growth, Skeptic, and Portfolio 
 answers and sets the final view: buy, hold, sell, or no view. The page shows how each role voted, the strongest case
 against the holding, and what would change the view. These are research suggestions, not financial advice, and nothing is traded.
 
-It is off until you set `ANTHROPIC_API_KEY`. It only runs when you press **Rate**, which makes five model calls
-billed to your key.
+It is off until you add an Anthropic key under [API Keys](#api-keys). It only runs when you press **Rate**,
+which makes five model calls billed to your key.
 
 - **Evidence.** The committee cannot look anything up. It sees the holding's name, ISIN, ticker, type, price and share of your
   portfolio, plus the notes you type in. Without facts in the notes, expect it to take no view.
@@ -169,7 +196,7 @@ OPENAI_COMPATIBLE_MODEL=qwen4
 Use the API root and exact model ID for your server. The app sends non-streaming requests to
 `/chat/completions` with `max_completion_tokens` and reads the first reply's text. Choose a model
 that can answer within short limits. A reasoning model can spend the entire 30-token categorisation
-budget before returning any text. Set `OPENAI_COMPATIBLE_API_KEY` on the app server if it requires a bearer token.
+budget before returning any text. If the server requires a bearer token, enter it under [API Keys](#api-keys).
 
 Settings shows **Model listed** when `/models` includes the configured ID. This check does not send
 a prompt. If the server omits the model list, Settings shows **Configured** and chat can still work.
@@ -189,7 +216,7 @@ that provider and requires both fields. The app never retries a failed request w
   Keep the app private. For remote use, put an HTTPS reverse proxy with login throttling in front.
   The browser sends the password on every request.
 - The database is **not encrypted**. It holds your transactions and, if you connect Saxo, its refresh token. Protect and
-  back up `server/data/` accordingly.
+  back up `server/data/` accordingly. API keys entered in Settings are in the same folder, unencrypted unless you [choose a password](#api-keys).
 - Some features contact other services: exchange rates and share prices (Yahoo, or Finnhub with a key), Zerion
   (receives your wallet addresses), Kraken, Saxo and Interactive Brokers.
 - With [budget AI](#budget-ai) enabled, categorisation and chat can send transaction details and questions
@@ -221,7 +248,8 @@ pnpm --filter server db:generate        # new migration after editing server/src
 client/src/        React, Vite, TanStack Query, shadcn/ui
 server/src/
   app.ts           middleware and routes
-  config.ts        every environment variable, typed
+  config.ts        every setting, typed
+  utils/           helpers; key-store.ts holds the API keys that Settings can change
   parsers/         one statement importer per bank or broker
   services/        the calculations
   external/        clients for Saxo, Interactive Brokers, Zerion, Kraken, Yahoo, Finnhub, Anthropic and exchange rates

@@ -10,6 +10,7 @@ dist/
 .env.*
 !.env.example
 server/config/*.local.json
+api-keys.json*
 .claude/settings.local.json
 
 # Personal financial data: never commit statements, exports or databases
