@@ -73,7 +73,7 @@ export function removeApiKey(name: string) {
   return guarded(() => changeKey(name, null));
 }
 
-export const PASSWORD_MIN_LENGTH = 12;
+export const PASSWORD_MIN_LENGTH = 8;
 const newPassword = z.string().min(PASSWORD_MIN_LENGTH).max(1024);
 const anyPassword = z.string().min(1).max(1024);
 /** Each attempt takes 128 MiB, so allow one at a time. */

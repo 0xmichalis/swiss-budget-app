@@ -8,7 +8,7 @@ export function KeyProtection({ encrypted }: { encrypted: boolean }) {
       <p className="text-xs text-stone-500">
         {encrypted
           ? 'The app asks for the password after every restart. Enter it here to store the keys unencrypted again.'
-          : 'Keys are stored unencrypted. With a password of at least 12 characters, they are encrypted and the app asks for it after every restart. A forgotten password cannot be reset: you would have to enter the keys again. Scripts cannot use encrypted keys.'}
+          : 'Keys are stored unencrypted. With a password of at least 8 characters, they are encrypted and the app asks for it after every restart. A forgotten password cannot be reset: you would have to enter the keys again. Scripts cannot use encrypted keys.'}
       </p>
       <PasswordForm action={encrypted ? 'decrypt' : 'encrypt'} button={encrypted ? 'Turn off encryption' : 'Encrypt keys'} />
     </div>

@@ -115,7 +115,7 @@ at once, also to scripts, without a restart.
   variable blank to use the key entered in the app.
 - **The keys are not encrypted unless you choose it.** They are in `api-keys.json` next to the database (`server/data/` by default),
   readable only by the user that runs the server, like a private `.env`. The app never shows them again.
-- **Encryption (optional):** choose a password of at least 12 characters under **Encrypt with a password**. The app then
+- **Encryption (optional):** choose a password of at least 8 characters under **Encrypt with a password**. The app then
   asks for it after every restart. Until you enter it, services that need a stored key are off and the rest of the
   app works. Scripts such as `saxo-sync.ts` cannot use encrypted keys; set theirs in the environment.
   - A forgotten password cannot be reset. Stop the app, delete `api-keys.json` and enter the keys again.

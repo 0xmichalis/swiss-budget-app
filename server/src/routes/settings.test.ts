@@ -191,9 +191,12 @@ describe('encryption', () => {
   it('turns on, stays usable, and turns off with the password', async () => {
     await put('ZERION_API_KEY', SENTINEL);
     expect((await protect('unlock', PASSWORD)).body.error.code).toBe('WRONG_PROTECTION');
-    for (const bad of ['x'.repeat(11), 'x'.repeat(1025), null]) {
+    for (const bad of ['x'.repeat(7), 'x'.repeat(1025), null]) {
       expect((await protect('encrypt', bad)).body.error.code).toBe('INVALID_PASSWORD');
     }
+    const shortest = 'x'.repeat(8);
+    expect((await protect('encrypt', shortest)).status).toBe(200);
+    expect((await protect('decrypt', shortest)).status).toBe(200);
     expect((await protect('encrypt', PASSWORD)).body.data.protection).toBe('unlocked');
     expect((await protect('encrypt', PASSWORD)).status).toBe(409);
     expect(readFileSync(file, 'utf8')).not.toContain('sentinel');
