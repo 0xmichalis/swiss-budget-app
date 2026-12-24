@@ -66,7 +66,7 @@ export async function generate(prompt: string, options?: { temperature?: number;
  */
 export async function chat(
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
-  options?: { temperature?: number; maxTokens?: number },
+  options?: { temperature?: number; maxTokens?: number; responseSchema?: Record<string, unknown> },
 ): Promise<string | null> {
   if (!OLLAMA_URL) return null;
   if (!canSendPrompts()) return null;
@@ -77,6 +77,7 @@ export async function chat(
       {
         model: OLLAMA_MODEL,
         messages,
+        ...(options?.responseSchema && { format: options.responseSchema }),
         stream: false,
         think: false,
         options: {

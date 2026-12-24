@@ -2,7 +2,7 @@ import { ChevronLeft, ChevronRight, TrendingUp, TrendingDown, Minus } from 'luci
 import { PageLayout } from '@/components/layout/PageLayout';
 import { useReport } from '@/hooks/useReports';
 import { ReportChat } from '@/components/reports/ReportChat';
-import { formatCurrency } from '@/utils/formatCurrency';
+import { formatCurrency, formatShare } from '@/utils/formatCurrency';
 import { cn } from '@/utils/cn';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -74,6 +74,7 @@ export default function Reports() {
 
   const incomeChange = comparison.incomeChange;
   const spendingChange = comparison.spendingChange;
+  const savingsRate = summary.savingsRate;
 
   return (
     <PageLayout
@@ -131,9 +132,8 @@ export default function Reports() {
           />
           <SummaryCard
             label="Savings Rate"
-            value={summary.savingsRate}
-            isSuffix="%"
-            highlight={summary.savingsRate >= 20 ? 'green' : summary.savingsRate < 0 ? 'red' : 'neutral'}
+            value={formatShare(savingsRate)}
+            highlight={savingsRate == null ? 'neutral' : savingsRate >= 20 ? 'green' : savingsRate < 0 ? 'red' : 'neutral'}
           />
           <SummaryCard
             label="Invested"
@@ -219,14 +219,14 @@ export default function Reports() {
                       <div className="mt-0.5 flex items-center justify-between">
                         <span className="text-xs text-stone-400">{m.category}</span>
                         <span className="text-xs text-stone-400">
-                          {m.count} tx{m.count !== 1 ? 's' : ''}
+                          {m.count} item{m.count !== 1 ? 's' : ''}
                         </span>
                       </div>
                       <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-stone-100">
                         <div
                           className="h-full rounded-full"
                           style={{
-                            width: `${(m.total / topMerchants[0].total) * 100}%`,
+                            width: `clamp(0%, ${m.percentage ?? 0}%, 100%)`,
                             backgroundColor: getColor(m.category),
                           }}
                         />
@@ -289,9 +289,10 @@ export default function Reports() {
                   <tr className="border-b border-stone-200 text-left text-xs font-semibold uppercase tracking-wider text-stone-400">
                     <th className="pb-3 pr-4">Category</th>
                     <th className="pb-3 pr-4 text-right">Amount</th>
-                    <th className="pb-3 pr-4 text-right">Txns</th>
-                    <th className="pb-3 pr-4 text-right">% of Total</th>
-                    <th className="pb-3">Share</th>
+                    <th className="pb-3 pr-4 text-right">Items</th>
+                    <th className="pb-3 pr-4 text-right">% of Spending</th>
+                    <th className="pb-3 pr-4 text-right">% of Income</th>
+                    <th className="pb-3">Spending Share</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -310,13 +311,14 @@ export default function Reports() {
                         {formatCurrency(cat.total)}
                       </td>
                       <td className="py-3 pr-4 text-right text-stone-500">{cat.count}</td>
-                      <td className="py-3 pr-4 text-right text-stone-500">{cat.percentage}%</td>
+                      <td className="py-3 pr-4 text-right text-stone-500">{formatShare(cat.percentage)}</td>
+                      <td className="py-3 pr-4 text-right text-stone-500">{formatShare(cat.incomePercentage)}</td>
                       <td className="py-3">
                         <div className="h-1.5 w-24 overflow-hidden rounded-full bg-stone-100">
                           <div
                             className="h-full rounded-full"
                             style={{
-                              width: `${cat.percentage}%`,
+                              width: `clamp(0%, ${cat.percentage ?? 0}%, 100%)`,
                               backgroundColor: getColor(cat.category),
                             }}
                           />
@@ -329,8 +331,9 @@ export default function Reports() {
                   <tr className="font-semibold text-stone-900">
                     <td className="pt-3 pr-4">Total</td>
                     <td className="pt-3 pr-4 text-right">{formatCurrency(summary.spending)}</td>
-                    <td className="pt-3 pr-4 text-right">{summary.txCounts.spending}</td>
-                    <td className="pt-3 pr-4 text-right">100%</td>
+                    <td className="pt-3 pr-4 text-right">{summary.costCount}</td>
+                    <td className="pt-3 pr-4 text-right">{summary.spending > 0 ? '100%' : '—'}</td>
+                    <td className="pt-3 pr-4 text-right">{formatShare(summary.spendingRate)}</td>
                     <td />
                   </tr>
                 </tfoot>
@@ -371,14 +374,12 @@ function SummaryCard({
   change,
   highlight = 'neutral',
   invertTrend = false,
-  isSuffix,
 }: {
   label: string;
-  value: number;
+  value: number | string;
   change?: number | null;
   highlight?: 'green' | 'red' | 'neutral';
   invertTrend?: boolean;
-  isSuffix?: string;
 }) {
   const highlightClass =
     highlight === 'green'
@@ -398,7 +399,7 @@ function SummaryCard({
       <CardContent className="px-5 py-5">
         <p className="mb-1 text-xs font-medium uppercase tracking-wider text-stone-400">{label}</p>
         <p className={cn('text-2xl font-semibold', highlightClass)}>
-          {isSuffix ? `${value.toFixed(1)}${isSuffix}` : formatCurrency(value)}
+          {typeof value === 'number' ? formatCurrency(value) : value}
         </p>
         {change != null && (
           <div className={cn('mt-2 flex items-center gap-1 text-xs', trendColor)}>

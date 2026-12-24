@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getDateRange, getPriorDateRange } from './periodRanges';
-import { formatPercent } from './formatCurrency';
+import { formatPercent, formatShare } from './formatCurrency';
 
 describe('getDateRange', () => {
   beforeEach(() => {
@@ -28,6 +28,16 @@ describe('formatPercent', () => {
   it('signs positive values and keeps negatives', () => {
     expect(formatPercent(4.25)).toBe('+4.3%');
     expect(formatPercent(-1)).toBe('-1.0%');
+  });
+});
+
+describe('formatShare', () => {
+  it('distinguishes a missing report ratio from a genuine zero', () => {
+    expect(formatShare(null)).toBe('—');
+    expect(formatShare(undefined)).toBe('—');
+    expect(formatShare(0)).toBe('0.0%');
+    expect(formatShare(35.6)).toBe('35.6%');
+    expect(formatShare(-10)).toBe('-10.0%');
   });
 });
 

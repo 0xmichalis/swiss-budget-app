@@ -5,7 +5,9 @@ export interface ReportSummary {
   spending: number;
   invested: number;
   saved: number;
-  savingsRate: number;
+  savingsRate: number | null;
+  spendingRate: number | null;
+  costCount: number;
   transactionCount: number;
   txCounts: { income: number; spending: number; investment: number; transfer: number };
 }
@@ -22,14 +24,12 @@ export interface CategoryBreakdown {
   category: string;
   total: number;
   count: number;
-  percentage: number;
+  percentage: number | null;
+  incomePercentage: number | null;
 }
 
-export interface TopMerchant {
+export interface TopMerchant extends CategoryBreakdown {
   merchant: string;
-  total: number;
-  count: number;
-  category: string;
 }
 
 export interface DailySpending {
@@ -64,6 +64,10 @@ export async function chatWithReport(
   question: string,
   history: ChatMessage[],
 ): Promise<string> {
-  const { data } = await api.post(`/reports/${year}/${month}/chat`, { question, history }, { timeout: 90000 });
+  const { data } = await api.post(
+    `/reports/${year}/${month}/chat`,
+    { question, history: history.slice(-6) },
+    { timeout: 90000 },
+  );
   return data.data.answer;
 }

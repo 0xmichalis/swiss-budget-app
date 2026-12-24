@@ -67,6 +67,14 @@ Open <http://localhost:3001>. The database is in `server/data/`, and migrations 
 - **Saxo** (optional): create an app in the Saxo developer portal, set the `SAXO_*` values, then open
   `/api/saxo/connect` once to give consent. The app only reads from Saxo.
 
+## Monthly report figures
+
+The server calculates amounts, comparisons and both category shares (of spending and of income).
+A dash indicates a missing or non-positive denominator. For commentary and report chat, the model
+ranks server-written statements and suggestions. The server validates the selection and falls back
+to calculated facts when the model is unavailable or returns invalid output. Questions outside
+the report's available facts may go unanswered.
+
 ## Portfolio committee
 
 Four AI roles rate a holding: Quality and value, Growth, Skeptic, and Portfolio risk. A fifth, the Chair, reads their

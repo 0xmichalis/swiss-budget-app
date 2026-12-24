@@ -56,7 +56,7 @@ export interface MonthlyReconciliationResult {
   checklist: MonthlyCloseChecklistItem[];
 }
 
-function monthBounds(year: number, month: number): { start: string; end: string } {
+export function monthBounds(year: number, month: number): { start: string; end: string } {
   const paddedMonth = String(month).padStart(2, '0');
   const start = `${year}-${paddedMonth}-01`;
   // Last day of month: first day of next month minus 1
@@ -68,11 +68,11 @@ function monthBounds(year: number, month: number): { start: string; end: string 
   return { start, end };
 }
 
-function roundMoney(value: number): number {
+export function roundMoney(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
-function lastDayOfMonth(year: number, month: number): string {
+export function lastDayOfMonth(year: number, month: number): string {
   const day = new Date(Date.UTC(year, month, 0)).getUTCDate();
   return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }

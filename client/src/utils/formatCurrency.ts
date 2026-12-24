@@ -21,6 +21,11 @@ export function formatPercent(value: number, decimals = 1): string {
   return `${value >= 0 ? '+' : ''}${value.toFixed(decimals)}%`;
 }
 
+/** Report shares have no leading plus sign. A missing denominator leaves the rate undefined. */
+export function formatShare(value: number | null | undefined): string {
+  return value == null ? '—' : `${value.toFixed(1)}%`;
+}
+
 /** Format compact: 1.2M, 456K */
 export function formatCompact(value: number): string {
   return new Intl.NumberFormat('de-CH', {
