@@ -140,6 +140,23 @@ describe('statement privacy', () => {
   });
 });
 
+describe('crypto sync without a Zerion key', () => {
+  it('names the missing key and keeps the last synced values', async () => {
+    vi.stubEnv('ZERION_API_KEY', undefined);
+    const wallet = db.insert(schema.cryptoWallets).values({ address: '0xexample', totalValueChf: 10 }).returning().get();
+    const missing = { code: 'ZERION_NOT_CONFIGURED', message: expect.stringContaining('Settings') };
+
+    const sync = await request(app).post(`/api/crypto/sync/${wallet.id}`).expect(503);
+    expect(sync.body.error).toMatchObject(missing);
+    const positions = await request(app).get(`/api/crypto/wallets/${wallet.id}/positions`).expect(503);
+    expect(positions.body.error).toMatchObject(missing);
+    const all = await request(app).post('/api/crypto/sync-all').expect(200);
+    expect(all.body.data).toEqual([expect.objectContaining({ id: wallet.id, ok: false, error: missing.message })]);
+
+    expect(db.select().from(schema.cryptoWallets).all()).toEqual([wallet]);
+  });
+});
+
 describe('transaction export', () => {
   it('writes a CSV without duplicates or live formulas', async () => {
     const row = { source: 'yuh', date: '2026-01-02', amount: -12.5, currency: 'CHF' };

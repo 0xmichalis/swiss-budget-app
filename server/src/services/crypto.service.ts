@@ -46,6 +46,12 @@ export async function deleteWallet(id: number) {
   return { success: true };
 }
 
+function requireZerionKey(): void {
+  if (!process.env.ZERION_API_KEY) {
+    throw new AppError('ZERION_NOT_CONFIGURED', 'Zerion API key not set. See Settings → API Keys to add it.', 503);
+  }
+}
+
 function zerionError(err: unknown, walletId: number): AppError {
   logger.error({ err, walletId }, 'Zerion request failed — keeping last synced snapshot');
   return new AppError('UPSTREAM_ERROR', 'Zerion is unavailable or rate-limited; last synced values kept', 502);
@@ -61,6 +67,8 @@ export async function syncWallet(id: number) {
   if (!wallet) {
     throw new AppError('NOT_FOUND', `Crypto wallet ${id} not found`, 404);
   }
+
+  requireZerionKey();
 
   // Positions are the source of truth: the wallet total is their net sum
   // (loans negative), so the headline and the line items always agree.
@@ -141,6 +149,7 @@ export async function getWalletPositions(id: number) {
     throw new AppError('NOT_FOUND', `Crypto wallet ${id} not found`, 404);
   }
 
+  requireZerionKey();
   try {
     return await fetchZerionPositions(wallet.address);
   } catch (err) {

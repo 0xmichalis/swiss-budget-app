@@ -1,8 +1,10 @@
 import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
+import { Link } from 'react-router-dom';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Plus, Trash2, RefreshCw, Wallet, ExternalLink, ChevronDown, ChevronUp } from 'lucide-react';
+import { AlertTriangle, Plus, Trash2, RefreshCw, Wallet, ExternalLink, ChevronDown, ChevronUp } from 'lucide-react';
 import { PageLayout } from '@/components/layout/PageLayout';
 import {
   useCryptoWallets,
@@ -15,7 +17,10 @@ import {
 import { formatCurrency } from '@/utils/formatCurrency';
 import { formatDate } from '@/utils/formatDate';
 import { cn } from '@/utils/cn';
+import { apiErrorMessage } from '@/api/client';
+import { fetchSettings } from '@/api/settings';
 import type { CryptoWallet, ZerionPortfolioData, TokenPosition } from '@/api/crypto';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -164,13 +169,12 @@ function WalletCard({ wallet }: { wallet: CryptoWallet }) {
   const syncMutation = useSyncWallet();
   const [portfolioData, setPortfolioData] = useState<ZerionPortfolioData | null>(null);
   const [showPositions, setShowPositions] = useState(false);
-  const { data: positions, isLoading: positionsLoading } = useWalletPositions(
+  const { data: positions, isLoading: positionsLoading, error: positionsError } = useWalletPositions(
     showPositions ? wallet.id : null,
   );
 
-  async function handleSync() {
-    const result = await syncMutation.mutateAsync(wallet.id);
-    setPortfolioData(result.portfolio);
+  function handleSync() {
+    syncMutation.mutate(wallet.id, { onSuccess: (result) => setPortfolioData(result.portfolio) });
   }
 
   const shortAddress =
@@ -287,6 +291,10 @@ function WalletCard({ wallet }: { wallet: CryptoWallet }) {
           </Button>
         </div>
 
+        {syncMutation.isError && (
+          <p role="alert" className="mt-3 text-sm text-rose-600">{apiErrorMessage(syncMutation.error)}</p>
+        )}
+
         {/* Token positions breakdown */}
         {showPositions && (
           <>
@@ -297,6 +305,8 @@ function WalletCard({ wallet }: { wallet: CryptoWallet }) {
                   <Skeleton key={i} className="h-10 rounded-lg" />
                 ))}
               </div>
+            ) : positionsError ? (
+              <p role="alert" className="py-4 text-center text-sm text-rose-600">{apiErrorMessage(positionsError)}</p>
             ) : positions && positions.length > 0 ? (
               <div className="divide-y divide-stone-50">
                 {[...positions]
@@ -320,6 +330,7 @@ function WalletCard({ wallet }: { wallet: CryptoWallet }) {
 export default function Crypto() {
   const { data: wallets = [], isLoading } = useCryptoWallets();
   const { data: portfolio } = useCryptoPortfolio();
+  const { data: settings } = useQuery({ queryKey: ['settings'], queryFn: fetchSettings });
   const [showAdd, setShowAdd] = useState(false);
 
   return (
@@ -334,6 +345,16 @@ export default function Crypto() {
       }
     >
       <div className="flex flex-col gap-6">
+        {settings?.features.zerionEnabled === false && (
+          <Alert className="border-amber-200 bg-amber-50 text-amber-900">
+            <AlertTriangle />
+            <AlertTitle>Zerion API key not set</AlertTitle>
+            <AlertDescription className="text-amber-800">
+              <p>Wallets can&apos;t sync without it. See API Keys in <Link to="/settings">Settings</Link> to add it.</p>
+            </AlertDescription>
+          </Alert>
+        )}
+
         {/* Portfolio summary */}
         <Card>
           <CardContent className="p-6">

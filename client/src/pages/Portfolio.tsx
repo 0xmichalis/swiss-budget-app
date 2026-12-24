@@ -223,7 +223,7 @@ export default function Portfolio() {
       const failed = results.filter((r) => !r.ok);
       setSyncStatus(failed.length === 0
         ? { tone: 'ok', text: `Synced ${results.length} wallets` }
-        : { tone: 'warn', text: `Synced ${results.length - failed.length}/${results.length} wallets — ${failed.map((f) => f.label ?? `#${f.id}`).join(', ')} kept their last values (Zerion rate limit)` });
+        : { tone: 'warn', text: `Synced ${results.length - failed.length}/${results.length} wallets — ${failed.map((f) => f.label ?? `#${f.id}`).join(', ')} kept their last values. ${[...new Set(failed.map((f) => f.error))].join(' ')}` });
     } catch {
       setSyncStatus({ tone: 'warn', text: 'Crypto sync failed — last synced values kept' });
     }
