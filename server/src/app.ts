@@ -98,7 +98,7 @@ app.use('/api', (req, _res, next) => {
 // SPA fallback — serve index.html for non-API routes
 if (existsSync(clientDist)) {
   app.get('/{*splat}', (_req, res) => {
-    res.sendFile(resolve(clientDist, 'index.html'));
+    res.sendFile('index.html', { root: clientDist });
   });
 }
 
