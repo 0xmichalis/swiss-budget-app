@@ -29,6 +29,10 @@ check them against your statements. Nothing here is financial or tax advice.
 | VIAC | portfolio PDF |
 | Saxo | portfolio PDF, or the read-only OpenAPI |
 
+Before a portfolio PDF is imported, the app compares the rows it read with the total on the statement. If they
+differ, it shows the gap and imports nothing unless you accept it. The current Saxo report has no total that covers
+only the positions, so compare that one yourself.
+
 Banks change their export formats without notice. If a file no longer imports, please open an issue with a
 **made-up** sample, never a real statement.
 
@@ -54,6 +58,28 @@ docker compose up -d --build
 
 Open <http://localhost:3001>. The database is in `server/data/`, and migrations run at every start.
 
+## Database backups
+
+SQLite can keep committed transactions in a separate write-ahead log. Copying just the database
+file can miss them, even after shutdown. Use the online backup while the app is running.
+
+For a local installation, run this from the repository root.
+
+```sh
+pnpm --filter server script src/scripts/backup.ts
+```
+
+For Docker, run this from the repository root with the app container running.
+
+```sh
+docker compose exec app node dist/scripts/backup.js
+```
+
+The command prints the new snapshot path. Each run creates a private directory next to the
+configured database (`server/data/` by default, mounted at `/app/server/data/` in Docker).
+Store the snapshot on separate encrypted storage. It includes any linked Saxo tokens.
+Check the latest imported transactions and balances in an isolated restore before relying on it.
+
 ## Configuration
 
 `.env.example` lists the settings you are most likely to need. `server/src/config.ts` has all of them.
@@ -64,8 +90,9 @@ Open <http://localhost:3001>. The database is in `server/data/`, and migrations 
 - **Property and Pillar 3a** (optional): copy `server/config/property.example.json` to `property.local.json`, fill it
   in, then run `pnpm --filter server script src/db/seed-mortgage.ts` and `src/db/seed-pillar3a.ts`. You can also enter
   the figures in the app.
-- **Saxo** (optional): create an app in the Saxo developer portal, set the `SAXO_*` values, then open
-  `/api/saxo/connect` once to give consent. The app only reads from Saxo.
+- For the optional **Saxo** integration, register a read-only app in the Saxo developer portal and set the
+  `SAXO_*` values. Open `/api/saxo/connect` on the hostname in `SAXO_REDIRECT_URI` and finish consent in
+  the same browser within ten minutes. Starting again replaces the pending consent in that browser.
 
 ## Portfolio committee
 
@@ -119,9 +146,10 @@ that provider and requires both fields. The app never retries a failed request w
 
 ## Security and privacy
 
-- Without a password the app only answers on this machine. To use it from anywhere else, set `AUTH_USERNAME` and
-  `AUTH_PASSWORD` and put an HTTPS reverse proxy in front: the password is sent with every request and there is no
-  limit on login attempts.
+- Set both `AUTH_USERNAME` and `AUTH_PASSWORD` in production and when binding outside loopback.
+  The server refuses to start without them unless you explicitly opt out with `AUTH_DISABLED=true`.
+  Keep the app private. For remote use, put an HTTPS reverse proxy with login throttling in front.
+  The browser sends the password on every request.
 - The database is **not encrypted**. It holds your transactions and, if you connect Saxo, its refresh token. Protect and
   back up `server/data/` accordingly.
 - Some features contact other services: exchange rates and share prices (Yahoo, or Finnhub with a key), Zerion

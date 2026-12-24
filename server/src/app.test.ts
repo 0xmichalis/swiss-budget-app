@@ -11,6 +11,7 @@ import app from './app.js';
 import { db, sqlite } from './db/connection.js';
 import * as schema from './db/schema.js';
 import { deleteWallet } from './services/crypto.service.js';
+import { logger } from './utils/logger.js';
 import { isSalaryText } from './utils/salary.js';
 import { clearAllTables, closeAndRemove, migrateTestDb } from './test-utils/db.js';
 
@@ -65,6 +66,48 @@ describe('errors', () => {
     await request(app).post('/api/crypto/wallets').type('json').send('{oops').expect(400);
     await request(app).post('/api/import/yuh').attach('file', Buffer.from('x'), { filename: 'a.exe', contentType: 'application/x-msdownload' }).expect(415);
     await request(app).post('/api/investments/preview/nobank').attach('file', Buffer.from('x'), 'a.pdf').expect(400);
+  });
+
+  it('rejects unreadable workbooks before creating an account or recording a completed import', async () => {
+    const res = await request(app).post('/api/import/etherfi')
+      .attach('file', Buffer.from('PK incomplete'), 'test.xlsx').expect(422);
+    expect(res.body.error.code).toBe('PARSE_ERROR');
+    expect(db.select().from(schema.accounts).all()).toEqual([]);
+    expect(db.select().from(schema.importBatches).all()).toEqual([]);
+  });
+});
+
+describe('statement privacy', () => {
+  it('keeps joint statement amounts and booking text in the response only', async () => {
+    const csv = [
+      '"Date";"Booking text";"Debit CHF";"Credit CHF";"Balance CHF"',
+      '"27.02.2026";"Debit written order: Notary FixtureMarker";"100000.00";"";"3245.67"',
+      '"26.02.2026";"Purchase ZKB Visa Debit card: Test Store";"47.00";"";"103245.67"',
+    ].join('\n');
+    const info = vi.spyOn(logger, 'info');
+    try {
+      const res = await request(app).post('/api/import/zkb-joint')
+        .attach('file', Buffer.from(csv), 'joint.csv').expect(200);
+      expect(res.body.data.balanceUpdated.balance).toBe(3245.67);
+      expect(res.body.data.skippedCapitalEvents[0].description).toContain('FixtureMarker');
+      const logs = JSON.stringify(info.mock.calls);
+      expect(logs).toContain('Import completed');
+      expect(logs).not.toMatch(/FixtureMarker|3245\.67|100000\.00/);
+    } finally {
+      info.mockRestore();
+    }
+  });
+
+  it('stores only the final four card digits on import', async () => {
+    const csv = [
+      'Transaction date,Description,Merchant,Card number,Currency,Amount,Debit/Credit,Transaction Type',
+      '10.05.2026,Book,Test Store,0000-0000-0000-1234,CHF,13.50,Debit,Purchase',
+      '11.05.2026,Pen,Test Store,XXXX-5678,CHF,3.00,Debit,Purchase',
+      '12.05.2026,Paper,Test Store,0000-XXXX,CHF,5.00,Debit,Purchase',
+    ].join('\n');
+    await request(app).post('/api/import/swisscard').attach('file', Buffer.from(csv), 'card.csv').expect(200);
+    const rows = db.select().from(schema.transactions).orderBy(schema.transactions.date).all();
+    expect(rows.map((row) => row.cardNumber)).toEqual(['1234', '5678', null]);
   });
 });
 

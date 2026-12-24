@@ -1,5 +1,6 @@
 import pdf from 'pdf-parse';
 import { parseSwissNumber } from '../utils/currency.js';
+import { looksLikeRow } from './statement-check.js';
 import type { ParseResult } from './types.js';
 import type { ParsedTransaction } from '../types/index.js';
 
@@ -33,6 +34,9 @@ const EMBEDDED_DATE_RE = /(\d{2}\.\d{2}\.\d{4})/;
 /** Detect asset-class sections. PDF text may omit the space: "Shares inUSD" / "Funds in CHF" */
 const SECTION_RE =
   /^(Cash|Shares\s*in\s*(CHF|USD|EUR|GBP)|Funds\s*in\s*(CHF|USD|EUR|GBP)|Cryptocurrency)$/i;
+
+/** Printed total of every section: cash, shares, funds and cryptocurrency */
+const TOTAL_ASSETS_RE = /Total\s+assets\s+in\s+CHF\s*([\d']+\.\d{2})/i;
 
 function matchSection(
   line: string,
@@ -146,6 +150,7 @@ function parseHoldingLine(
     // Since SWQ is Yuh's internal crypto token with negligible value,
     // and the concatenated text makes reliable parsing fragile,
     // skip crypto lines entirely — they'll be excluded from both holdings and accounts.
+    // The statement total includes them, so parseYuhPdf counts them as skipped.
     if (currency === 'SWQ' || /\bSWQ\b/i.test(trimmed)) {
       return null;
     }
@@ -238,6 +243,27 @@ function parseHoldingLine(
   };
 }
 
+/**
+ * CHF value of an SWQ row such as "SWQPosition inSWQ5000.00.0200000100.000.10"
+ * (amount, rate, value, weight). The rate has 5 to 7 decimals and runs into the value,
+ * so only the split where amount × rate gives the value is accepted.
+ */
+function parseSwqValueChf(line: string): number | null {
+  for (const amountDecimals of [1, 2]) {
+    for (const rateDecimals of [7, 6, 5]) {
+      const m = line.match(
+        new RegExp(`(\\d[\\d']*\\.\\d{${amountDecimals}})(\\d\\.\\d{${rateDecimals}})([\\d']+\\.\\d{2})\\d{1,2}\\.\\d{2}$`),
+      );
+      if (!m) continue;
+      const amount = parseSwissNumber(m[1]!);
+      const value = parseSwissNumber(m[3]!);
+      const roundingChf = amount * 10 ** -rateDecimals + 0.01;
+      if (Math.abs(amount * parseFloat(m[2]!) - value) <= roundingChf) return value;
+    }
+  }
+  return null;
+}
+
 /** Attempt to parse the snapshot date from the PDF text (Page 1 or 2 header area). */
 function parseSnapshotDate(text: string): string {
   // Yuh typically prints: "Portfolio per DD.MM.YYYY" or "Portfolioauszug per DD.MM.YYYY"
@@ -258,8 +284,7 @@ function parseSummary(text: string): ParseResult['summary'] {
   const summary: ParseResult['summary'] = {};
 
   // Total portfolio value: "Total assets in CHF 100'000.00" or "Total ... CHF"
-  const totalAssetRe = /Total\s+assets\s+in\s+CHF\s*([\d']+\.\d{2})/i;
-  const totalAssetM = text.match(totalAssetRe);
+  const totalAssetM = text.match(TOTAL_ASSETS_RE);
   if (totalAssetM && totalAssetM[1]) {
     summary.totalValue = parseSwissNumber(totalAssetM[1]);
   } else {
@@ -311,6 +336,7 @@ export async function parseYuhPdf(buffer: Buffer): Promise<ParseResult> {
 
   let currentSection: { assetClass: 'Cash' | 'Shares' | 'Funds'; currency: string } | null = null;
   let inHoldingsSection = false;
+  let skippedChf = 0;
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] ?? '';
@@ -336,8 +362,18 @@ export async function parseYuhPdf(buffer: Buffer): Promise<ParseResult> {
     const holding = parseHoldingLine(trimmed, currentSection, snapshotDate);
     if (holding) {
       holdings.push(holding);
+      continue;
+    }
+
+    const swqValueChf = /SWQ/i.test(trimmed) ? parseSwqValueChf(trimmed) : null;
+    if (swqValueChf !== null) {
+      skippedChf += swqValueChf;
+    } else if (looksLikeRow(trimmed)) {
+      errors.push({ line: i + 1, message: `Unable to parse Yuh holding row: ${trimmed.slice(0, 120)}` });
     }
   }
+
+  const statedTotal = fullText.match(TOTAL_ASSETS_RE)?.[1];
 
   // Map YuhHoldings to ParsedTransaction shape (reused for import pipeline)
   // We carry holding-specific fields inside `description` as serialised JSON and
@@ -357,6 +393,7 @@ export async function parseYuhPdf(buffer: Buffer): Promise<ParseResult> {
     transactions,
     errors,
     summary,
+    rowsTotal: statedTotal ? { statedChf: parseSwissNumber(statedTotal), skippedChf } : undefined,
     // Attach the raw holdings array so callers can access typed data
     // without re-parsing the transactions array.
     // @ts-expect-error — extended field not on base ParseResult

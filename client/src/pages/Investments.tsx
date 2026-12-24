@@ -33,6 +33,8 @@ interface PendingInvestmentImport {
   provider: InvestmentPdfProvider;
   file: File;
   preview: InvestmentImportPreview;
+  /** The user chose to import despite missing rows. */
+  acceptIncomplete: boolean;
 }
 
 const providerLabels: Record<InvestmentPdfProvider, string> = {
@@ -78,7 +80,7 @@ export default function Investments() {
       { provider, file },
       {
         onSuccess: (preview) => {
-          setPendingImport({ provider, file, preview });
+          setPendingImport({ provider, file, preview, acceptIncomplete: false });
         },
       },
     );
@@ -88,7 +90,7 @@ export default function Investments() {
   function handleConfirmImport() {
     if (!pendingImport) return;
     importInvestmentPdf(
-      { provider: pendingImport.provider, file: pendingImport.file },
+      { provider: pendingImport.provider, file: pendingImport.file, acceptIncomplete: pendingImport.acceptIncomplete },
       {
         onSuccess: () => {
           setPendingImport(null);
@@ -309,6 +311,7 @@ export default function Investments() {
       <InvestmentImportDialog
         pendingImport={pendingImport}
         isImporting={isImporting}
+        onAcceptIncomplete={(acceptIncomplete) => setPendingImport((p) => p && { ...p, acceptIncomplete })}
         onClose={() => setPendingImport(null)}
         onConfirm={handleConfirmImport}
       />
@@ -319,11 +322,13 @@ export default function Investments() {
 function InvestmentImportDialog({
   pendingImport,
   isImporting,
+  onAcceptIncomplete,
   onClose,
   onConfirm,
 }: {
   pendingImport: PendingInvestmentImport | null;
   isImporting: boolean;
+  onAcceptIncomplete: (accept: boolean) => void;
   onClose: () => void;
   onConfirm: () => void;
 }) {
@@ -333,6 +338,7 @@ function InvestmentImportDialog({
   const addedHoldings = impact?.addedHoldings.slice(0, 5) ?? [];
   const removedHoldings = impact?.removedHoldings.slice(0, 5) ?? [];
   const changePositive = (impact?.valueChangeChf ?? 0) >= 0;
+  const blocked = !pendingImport || (!pendingImport.preview.statementCheck.complete && !pendingImport.acceptIncomplete);
 
   return (
     <Dialog open={Boolean(pendingImport)} onOpenChange={(open) => !open && onClose()}>
@@ -349,6 +355,12 @@ function InvestmentImportDialog({
 
         {preview && impact && (
           <div className="space-y-4">
+            <StatementCheckPanel
+              preview={preview}
+              accepted={pendingImport?.acceptIncomplete ?? false}
+              onAccept={onAcceptIncomplete}
+            />
+
             {impact.replacingSameDate && (
               <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
                 This will replace {impact.existingSameDateHoldings} existing {impact.source} holding
@@ -435,12 +447,6 @@ function InvestmentImportDialog({
                 })}
               </ImpactSection>
             )}
-
-            {preview.parseErrors.length > 0 && (
-              <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-                Parsed with {preview.parseErrors.length} warning{preview.parseErrors.length === 1 ? '' : 's'}.
-              </div>
-            )}
           </div>
         )}
 
@@ -448,12 +454,79 @@ function InvestmentImportDialog({
           <Button variant="outline" onClick={onClose} disabled={isImporting}>
             Cancel
           </Button>
-          <Button onClick={onConfirm} disabled={isImporting || !pendingImport}>
+          <Button onClick={onConfirm} disabled={isImporting || blocked}>
             {isImporting ? 'Importing...' : 'Approve Import'}
           </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+const MAX_LISTED_ROWS = 5;
+
+/** Compares the rows read with the statement's own total, and asks before an incomplete import. */
+function StatementCheckPanel({
+  preview: { statementCheck: check, parseErrors },
+  accepted,
+  onAccept,
+}: {
+  preview: InvestmentImportPreview;
+  accepted: boolean;
+  onAccept: (accept: boolean) => void;
+}) {
+  const chf = (value: number) => formatCurrency(value, 'CHF');
+  const difference = check.differenceChf ?? 0;
+  const skipped = check.skippedChf > 0 && <p>{chf(check.skippedChf)} in SWQ is on the statement but is not imported.</p>;
+
+  if (check.complete) {
+    return (
+      <div className="space-y-1 rounded-lg border border-stone-200 p-3 text-sm text-stone-600">
+        {check.statedChf === null ? (
+          <p>
+            This import can't be checked against a total on the statement. The rows read add up
+            to {chf(check.readChf)}. Compare that with your statement before you approve.
+          </p>
+        ) : (
+          <p>The imported rows match the statement total of {chf(check.statedChf)}.</p>
+        )}
+        {skipped}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+      {check.statedChf === null ? (
+        <p className="font-medium">
+          Some rows could not be read. The rest add up to {chf(check.readChf)}, which can't be checked against a total
+          on the statement.
+        </p>
+      ) : (
+        <p className="font-medium">
+          The statement total is {chf(check.statedChf)}, but the rows read add up to {chf(check.readChf)}.{' '}
+          {chf(Math.abs(difference))} {difference > 0 ? 'is missing' : 'too much was read'}.
+        </p>
+      )}
+      {skipped}
+      {parseErrors.length > 0 && (
+        <ul className="list-disc space-y-1 pl-5">
+          {parseErrors.slice(0, MAX_LISTED_ROWS).map((error, i) => (
+            <li key={i} className="break-all">{error.message}</li>
+          ))}
+          {parseErrors.length > MAX_LISTED_ROWS && <li>{parseErrors.length - MAX_LISTED_ROWS} more</li>}
+        </ul>
+      )}
+      <label className="flex items-start gap-2">
+        <input
+          type="checkbox"
+          className="mt-0.5 size-4 shrink-0 accent-[var(--color-sage-600)]"
+          checked={accepted}
+          onChange={(e) => onAccept(e.target.checked)}
+        />
+        Import anyway, with holdings missing or wrong.
+      </label>
+    </div>
   );
 }
 

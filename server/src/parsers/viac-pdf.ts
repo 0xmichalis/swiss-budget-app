@@ -1,6 +1,7 @@
 import pdf from 'pdf-parse';
 import { parseSwissNumber } from '../utils/currency.js';
 import type { YuhHolding } from './yuh-pdf.js';
+import { looksLikeRow } from './statement-check.js';
 import type { ParseResult } from './types.js';
 
 /**
@@ -70,14 +71,14 @@ export async function parseViacPdf(buffer: Buffer): Promise<ParseResult & { hold
       continue;
     }
 
-    if (!currentAssetClass) continue;
+    let holding: YuhHolding | null = null;
+    if (currentAssetClass === 'Liquidity') holding = parseLiquidityLine(line, snapshotDate);
+    else if (currentAssetClass === 'Equity') holding = parseEquityLine(line, snapshotDate);
 
-    if (currentAssetClass === 'Liquidity') {
-      const cashHolding = parseLiquidityLine(line, snapshotDate);
-      if (cashHolding) holdings.push(cashHolding);
-    } else if (currentAssetClass === 'Equity') {
-      const holding = parseEquityLine(line, snapshotDate);
-      if (holding) holdings.push(holding);
+    if (holding) {
+      holdings.push(holding);
+    } else if (looksLikeRow(line)) {
+      errors.push({ line: i + 1, message: `Unable to parse VIAC holding row: ${line.slice(0, 120)}` });
     }
   }
 
@@ -96,6 +97,8 @@ export async function parseViacPdf(buffer: Buffer): Promise<ParseResult & { hold
     transactions,
     errors,
     summary,
+    // The balance is the invest account plus every security
+    rowsTotal: summary?.totalValue === undefined ? undefined : { statedChf: summary.totalValue, skippedChf: 0 },
     holdings,
   };
 }

@@ -1,5 +1,6 @@
 import pdf from 'pdf-parse';
 import { parseSwissNumber } from '../utils/currency.js';
+import { looksLikeRow } from './statement-check.js';
 import type { ParseResult } from './types.js';
 import type { YuhHolding } from './yuh-pdf.js';
 
@@ -150,6 +151,8 @@ export async function parseSaxoPdf(buffer: Buffer): Promise<SaxoParseResult> {
     })),
     errors,
     summary,
+    // The account value also includes cash, which is not read
+    rowsTotal: overview.totalPositionsChf === null ? undefined : { statedChf: overview.totalPositionsChf, skippedChf: 0 },
     holdings,
     tickerMappings,
   };
@@ -537,6 +540,13 @@ function parseSaxoPortfolioV2(lines: string[]): SaxoParseResult {
       continue;
     }
 
+    // A row in a currency that SAXO_DATA_LINE_RE does not know
+    if (assetClass && looksLikeRow(line)) {
+      errors.push({ line: 0, message: `Unable to parse Saxo holding row: ${line.slice(0, 60)}` });
+      nameBuffer = [];
+      continue;
+    }
+
     // Otherwise it's part of a security name (possibly carrying the ISIN).
     nameBuffer.push(line);
   }
@@ -553,6 +563,7 @@ function parseSaxoPortfolioV2(lines: string[]): SaxoParseResult {
       category: h.assetClass,
     })),
     errors,
+    // GrandTotal may include cash, which is not read, so it can't serve as rowsTotal
     summary: totalValue ? { totalValue } : {},
     holdings,
     // The redesigned report omits ticker symbols; ISIN→ticker resolution runs

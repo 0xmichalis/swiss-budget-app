@@ -8,6 +8,7 @@ import { Briefcase, Download } from 'lucide-react';
 import { PageLayout } from '@/components/layout/PageLayout';
 import { useWorkExpenses } from '@/hooks/useWorkExpenses';
 import { formatCurrency, formatCompact } from '@/utils/formatCurrency';
+import { csvCell } from '@/utils/csv';
 import { formatDate } from '@/utils/formatDate';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -98,9 +99,10 @@ function TransactionRow({ tx }: { tx: WorkExpenseTransaction }) {
 
 function exportCSV(transactions: WorkExpenseTransaction[]) {
   const header = 'Date,Merchant,Description,Amount CHF,Currency,Original Amount,Category\n';
-  const rows = transactions.map(t =>
-    `${t.date},"${(t.merchant || '').replace(/"/g, '""')}","${t.description.replace(/"/g, '""')}",${t.amountChf.toFixed(2)},${t.currency},${Math.abs(t.amount).toFixed(2)},${t.category || ''}`
-  ).join('\n');
+  const rows = transactions.map(t => [
+    csvCell(t.date), csvCell(t.merchant), csvCell(t.description), t.amountChf.toFixed(2),
+    csvCell(t.currency), Math.abs(t.amount).toFixed(2), csvCell(t.category),
+  ].join(',')).join('\n');
   const blob = new Blob([header + rows], { type: 'text/csv' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

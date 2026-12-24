@@ -28,7 +28,7 @@
 import type { ParseResult } from './types.js';
 import type { ParsedTransaction, ParseError } from '../types/index.js';
 import Papa from 'papaparse';
-import { parseXlsx } from '../utils/xlsx.js';
+import { readXlsxSheet } from '../utils/xlsx.js';
 
 /** Row kinds that represent money actually leaving or returning to the user. */
 const SPEND_TYPES = new Set(['card_spend', 'card_refund']);
@@ -184,9 +184,10 @@ export function parseEtherfiCsv(content: string): EtherfiParseResult {
 }
 
 export function parseEtherfiXlsx(buffer: Buffer): EtherfiParseResult {
-  let sheets;
+  let rows;
   try {
-    sheets = parseXlsx(buffer);
+    // The other sheets re-list subsets of these transactions.
+    rows = readXlsxSheet(buffer, /all transactions/i);
   } catch (err) {
     return {
       transactions: [],
@@ -202,10 +203,7 @@ export function parseEtherfiXlsx(buffer: Buffer): EtherfiParseResult {
     };
   }
 
-  // "All Transactions" is the superset; the other sheets re-list card rows and
-  // would double-count. Fall back to the first sheet if the export is renamed.
-  const sheet = sheets.find((s) => /all transactions/i.test(s.name)) ?? sheets[0]!;
-  return parseEtherfiRows(sheet.rows);
+  return parseEtherfiRows(rows);
 }
 
 /** Shared by both containers: the columns are the same, only the wrapping changed. */

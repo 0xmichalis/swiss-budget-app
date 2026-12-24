@@ -26,22 +26,34 @@ const router = Router();
  * single-use, only valid across one browser round-trip, and a server restart
  * mid-flow should invalidate it rather than leave a replayable token behind.
  */
-const pendingStates = new Map<string, number>();
+const pendingStates = new Map<string, { expires: number; nonce: string }>();
 const STATE_TTL_MS = 10 * 60 * 1000;
+const COOKIE = 'saxo-consent';
+const cookieOptions = { httpOnly: true, sameSite: 'lax', path: '/api/saxo/callback' } as const;
 
-function rememberState(state: string): void {
+function rememberState(state: string): string {
   const now = Date.now();
-  for (const [key, issued] of pendingStates) {
-    if (now - issued > STATE_TTL_MS) pendingStates.delete(key);
+  for (const [key, pending] of pendingStates) {
+    if (now >= pending.expires) pendingStates.delete(key);
   }
-  pendingStates.set(state, now);
+  // One household can retry consent once per minute throughout the ten-minute window.
+  if (pendingStates.size >= 10) throw new AppError('SAXO_AUTH_BUSY', 'Too many pending Saxo connections', 429);
+  const nonce = randomBytes(16).toString('hex');
+  pendingStates.set(state, { expires: now + STATE_TTL_MS, nonce });
+  return nonce;
 }
 
-function consumeState(state: string): boolean {
-  const issued = pendingStates.get(state);
-  if (issued === undefined) return false;
+function consumeState(state: string, cookies: string | undefined): boolean {
+  const pending = pendingStates.get(state);
+  if (!pending || Date.now() >= pending.expires) return false;
+  if (!cookies?.split(';').some((c) => c.trim() === `${COOKIE}=${pending.nonce}`)) return false;
   pendingStates.delete(state);
-  return Date.now() - issued <= STATE_TTL_MS;
+  return true;
+}
+
+/** Provider data is displayed only in text nodes. */
+function htmlText(value: unknown): string {
+  return String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 }
 
 /** Where the integration stands — safe to call before anything is configured. */
@@ -54,7 +66,7 @@ router.get('/status', async (_req, res, next) => {
 });
 
 /** Step 1 of the one-time consent: redirect the browser to Saxo. */
-router.get('/connect', (_req, res, next) => {
+router.get('/connect', (req, res, next) => {
   try {
     if (!saxoClient.isConfigured()) {
       throw new AppError(
@@ -64,7 +76,10 @@ router.get('/connect', (_req, res, next) => {
       );
     }
     const state = randomBytes(16).toString('hex');
-    rememberState(state);
+    // TLS may terminate at the reverse proxy. Use the registered callback scheme too.
+    const secure = req.secure || config().SAXO_REDIRECT_URI?.toLowerCase().startsWith('https:') === true;
+    res.set('Cache-Control', 'no-store');
+    res.cookie(COOKIE, rememberState(state), { ...cookieOptions, secure, maxAge: STATE_TTL_MS });
     res.redirect(saxoClient.buildAuthorizationUrl(state));
   } catch (err) {
     next(err);
@@ -74,20 +89,21 @@ router.get('/connect', (_req, res, next) => {
 /** Step 2: Saxo redirects back here with the authorization code. */
 router.get('/callback', async (req, res, next) => {
   try {
-    const { code, state, error, error_description: description } = req.query as Record<string, string>;
-
-    if (error) {
-      throw new AppError('SAXO_AUTH_DENIED', `Saxo returned "${error}": ${description ?? ''}`, 400);
-    }
-    if (!code || !state) {
-      throw new AppError('SAXO_AUTH_INVALID', 'Missing code or state in the Saxo callback', 400);
-    }
-    if (!consumeState(state)) {
-      // Either forged, replayed, or the server restarted mid-flow.
+    res.set('Cache-Control', 'no-store');
+    const { code, state, error } = req.query;
+    if (typeof state !== 'string' || !consumeState(state, req.headers.cookie)) {
       throw new AppError('SAXO_AUTH_STATE', 'Unrecognised or expired state — start again at /api/saxo/connect', 400);
     }
-
-    await saxoClient.exchangeCode(code);
+    res.clearCookie(COOKIE, cookieOptions);
+    if (error) throw new AppError('SAXO_AUTH_DENIED', 'Saxo did not grant access', 400);
+    if (typeof code !== 'string' || !code) {
+      throw new AppError('SAXO_AUTH_INVALID', 'Missing code in the Saxo callback', 400);
+    }
+    try {
+      await saxoClient.exchangeCode(code);
+    } catch {
+      throw new AppError('SAXO_AUTH_FAILED', 'Could not connect to Saxo. Start again at /api/saxo/connect', 502);
+    }
 
     // Saxo tokens expire within the hour, so this browser visit *is* the sync
     // window — running it now means one click refreshes holdings, instead of
@@ -98,25 +114,23 @@ router.get('/callback', async (req, res, next) => {
       if (config().SAXO_ENVIRONMENT === 'sim') {
         const v = await verifySaxoConnection();
         summary =
-          `<p>Connected to <strong>simulation</strong> as ${v.clientName ?? 'unknown'} — ` +
-          `${v.positionCount} position(s), cash ${v.cashBalance ?? '—'} ${v.cashCurrency ?? ''}.</p>` +
+          `<p>Connected to <strong>simulation</strong> as ${htmlText(v.clientName ?? 'unknown')} — ` +
+          `${htmlText(v.positionCount)} position(s), cash ${htmlText(v.cashBalance ?? '—')} ${htmlText(v.cashCurrency ?? '')}.</p>` +
           `<p style="color:#a15c00">Simulation data is never written to your holdings. ` +
           `Switch <code>SAXO_ENVIRONMENT</code> to <code>live</code> to sync for real.</p>`;
       } else {
         const r = await syncSaxoPortfolio();
         summary =
-          `<p>Synced <strong>${r.positions} position(s)</strong>` +
+          `<p>Synced <strong>${htmlText(r.positions)} position(s)</strong>` +
           (r.totalValueChf !== null ? ` worth ${Math.round(r.totalValueChf).toLocaleString('en-CH')} CHF` : '') +
-          `, ${r.accountsUpdated} account balance(s).</p>` +
+          `, ${htmlText(r.accountsUpdated)} account balance(s).</p>` +
           (r.unmappedPositions.length
-            ? `<p style="color:#a15c00">No ISIN mapping yet for: ${r.unmappedPositions.join(', ')}</p>`
+            ? `<p style="color:#a15c00">No ISIN mapping yet for: ${htmlText(r.unmappedPositions.join(', '))}</p>`
             : '');
       }
-    } catch (syncErr) {
-      logger.warn({ err: syncErr }, 'Saxo connected but the follow-up sync failed');
-      summary =
-        `<p style="color:#a15c00">Connected, but the sync failed: ` +
-        `${String(syncErr).slice(0, 200)}</p>`;
+    } catch {
+      logger.warn('Saxo connected but the follow-up sync failed');
+      summary = '<p style="color:#a15c00">Connected, but the sync failed. Try syncing again.</p>';
     }
 
     // Rendered rather than JSON: this lands in a browser tab.

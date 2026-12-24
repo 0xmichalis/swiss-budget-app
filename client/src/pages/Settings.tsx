@@ -244,11 +244,9 @@ function ExportTab() {
       <div className="rounded-xl border border-stone-200 bg-stone-50 p-5">
         <p className="text-sm text-stone-600 font-medium">Database Backup</p>
         <p className="mt-1 text-xs text-stone-500">
-          The SQLite database file is located at{' '}
-          <code className="rounded bg-stone-200 px-1 py-0.5 font-mono text-xs">
-            server/data/budget.db
-          </code>
-          . Copy this file to back up all your data.
+          Use the backup command in the README to create a complete SQLite snapshot.
+          Copying the database file alone can miss recent transactions.
+          Keep backups encrypted because they include financial data and any linked Saxo tokens.
         </p>
       </div>
     </div>

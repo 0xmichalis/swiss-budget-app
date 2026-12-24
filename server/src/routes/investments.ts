@@ -9,6 +9,7 @@ import { parseYuhPdf } from '../parsers/yuh-pdf.js';
 import { parseViacPdf } from '../parsers/viac-pdf.js';
 import { parseSaxoPdf, type SaxoTickerMapping } from '../parsers/saxo-pdf.js';
 import type { YuhHolding } from '../parsers/yuh-pdf.js';
+import { checkStatement, type StatementCheck } from '../parsers/statement-check.js';
 import type { ParseResult } from '../parsers/types.js';
 import {
   importHoldings,
@@ -61,6 +62,7 @@ interface ParsedInvestmentPdf {
     performanceMwr?: number;
   };
   parseErrors: Array<{ line: number; message: string }>;
+  statementCheck: StatementCheck;
   tickerMappings: SaxoTickerMapping[];
 }
 
@@ -115,8 +117,20 @@ async function parseInvestmentPdf(provider: InvestmentPdfProvider, buffer: Buffe
       performanceMwr: summaryRaw?.performanceMwr,
     },
     parseErrors: parseResult.errors,
+    statementCheck: checkStatement(holdings, parseResult.rowsTotal, parseResult.errors),
     tickerMappings: parseResult.tickerMappings ?? [],
   };
+}
+
+/** Refuse a statement with missing or misread rows unless the user accepted the gap shown in the preview. */
+function requireCompleteStatement(parsed: ParsedInvestmentPdf, req: Request): void {
+  const accepted = (req.body as { acceptIncomplete?: unknown } | undefined)?.acceptIncomplete === 'true';
+  if (parsed.statementCheck.complete || accepted) return;
+  throw new AppError(
+    'INCOMPLETE_STATEMENT',
+    'Nothing was imported because some of this statement could not be read. Preview it to see the difference.',
+    422,
+  );
 }
 
 async function resolveImportedIsins(holdings: YuhHolding[], source: InvestmentSource): Promise<void> {
@@ -268,6 +282,7 @@ router.post(
             summary: parsed.summary,
             impact,
             parseErrors: parsed.parseErrors,
+            statementCheck: parsed.statementCheck,
             tickerMappings: parsed.tickerMappings,
           },
         });
@@ -299,6 +314,7 @@ router.post(
 
         const buffer = await readFile(filePath);
         const parsed = await parseInvestmentPdf('yuh', buffer);
+        requireCompleteStatement(parsed, req);
 
         // Use the first holding's snapshotDate (all share the same date)
         const snapshotDate = parsed.holdings[0]?.snapshotDate ?? new Date().toISOString().slice(0, 10);
@@ -344,6 +360,7 @@ router.post(
 
         const buffer = await readFile(filePath);
         const parsed = await parseInvestmentPdf('viac', buffer);
+        requireCompleteStatement(parsed, req);
         const snapshotDate = parsed.holdings[0]?.snapshotDate ?? new Date().toISOString().slice(0, 10);
         const importResult = await importHoldings(parsed.holdings, snapshotDate, parsed.summary, parsed.source);
 
@@ -387,6 +404,7 @@ router.post(
 
         const buffer = await readFile(filePath);
         const parsed = await parseInvestmentPdf('saxo', buffer);
+        requireCompleteStatement(parsed, req);
         const snapshotDate = parsed.holdings[0]?.snapshotDate ?? new Date().toISOString().slice(0, 10);
         const importResult = await importHoldings(parsed.holdings, snapshotDate, parsed.summary, parsed.source);
 

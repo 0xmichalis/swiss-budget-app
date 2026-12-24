@@ -21,11 +21,11 @@
  */
 import { db } from '../db/connection.js';
 import * as schema from '../db/schema.js';
-import { eq, and, like, isNotNull, inArray } from 'drizzle-orm';
+import { eq, and, isNotNull, inArray } from 'drizzle-orm';
 import { logger } from '../utils/logger.js';
 import { saxoClient, loadSaxoConfig } from '../external/saxo.client.js';
 import { convertToChf } from './fx.service.js';
-import { emptySnapshotRow } from './current-holdings.js';
+import { replaceSnapshotHoldings } from './current-holdings.js';
 
 /** Prefix used on `holdings.securityName` so Saxo rows stay identifiable. */
 const SAXO_PREFIX = 'Saxo ';
@@ -193,7 +193,8 @@ export async function syncSaxoPortfolio(): Promise<SaxoSyncResult> {
     '/port/v1/netpositions/me',
     { FieldGroups: 'NetPositionBase,NetPositionView,DisplayAndFormat' }
   );
-  const positions = positionsResponse.Data ?? [];
+  const positions = positionsResponse.Data;
+  if (!Array.isArray(positions)) throw new Error('Saxo response missing the position list');
 
   // uic -> isin, for joining Saxo's identifiers onto our model.
   const bridge = await db
@@ -202,20 +203,10 @@ export async function syncSaxoPortfolio(): Promise<SaxoSyncResult> {
     .where(isNotNull(schema.saxoInstruments.isin));
   const isinByUic = new Map(bridge.map((b) => [b.uic, b.isin!]));
 
-  // Re-syncing on the same day replaces that day's Saxo rows rather than
-  // appending a second copy of every position.
-  await db
-    .delete(schema.holdings)
-    .where(
-      and(
-        eq(schema.holdings.snapshotDate, snapshotDate),
-        like(schema.holdings.securityName, `${SAXO_PREFIX}%`),
-      ),
-    );
-
+  // Complete the remote lookups before starting the SQLite transaction.
+  const rows: (typeof schema.holdings.$inferInsert)[] = [];
   const unmapped: string[] = [];
   let totalValueChf = 0;
-  let written = 0;
 
   for (const p of positions) {
     const base = p.NetPositionBase ?? {};
@@ -246,7 +237,7 @@ export async function syncSaxoPortfolio(): Promise<SaxoSyncResult> {
     }
     if (valuationChf !== null) totalValueChf += valuationChf;
 
-    await db.insert(schema.holdings).values({
+    rows.push({
       securityName: `${SAXO_PREFIX}${display.Description ?? symbol}`,
       isin,
       assetClass: base.AssetType ?? null,
@@ -259,23 +250,17 @@ export async function syncSaxoPortfolio(): Promise<SaxoSyncResult> {
       snapshotDate,
       createdAt: new Date().toISOString(),
     });
-    written += 1;
-  }
-
-  if (written === 0 && positionsResponse.Data) {
-    await db.insert(schema.holdings).values(emptySnapshotRow('Saxo', snapshotDate));
   }
 
   // ── Cash balances ─────────────────────────────────────────────────────────
   // /balances/me reports ALL cash converted into the base currency, so storing
   // it on the CHF account double-counted any USD held separately. Read each
   // sub-account's balance instead and keep one app account per currency.
-  let accountsUpdated = 0;
+  const cashByCurrency = new Map<string, number>();
   try {
     const subAccounts = await saxoClient.get<{ Data?: Array<{ AccountKey: string; ClientKey: string; Currency: string }> }>(
       '/port/v1/accounts/me'
     );
-    const cashByCurrency = new Map<string, number>();
     for (const acc of subAccounts.Data ?? []) {
       const bal = await saxoClient.get<SaxoBalance>('/port/v1/balances', {
         AccountKey: acc.AccountKey,
@@ -285,33 +270,30 @@ export async function syncSaxoPortfolio(): Promise<SaxoSyncResult> {
       if (bal.CashBalance === undefined || !currency) continue;
       cashByCurrency.set(currency, (cashByCurrency.get(currency) ?? 0) + bal.CashBalance);
     }
+  } catch (err) {
+    // Balances are optional. Never apply partial currency totals from an interrupted fetch.
+    cashByCurrency.clear();
+    logger.warn({ err }, 'Saxo balance lookup failed; keeping existing balances');
+  }
+
+  db.transaction((tx) => {
+    replaceSnapshotHoldings(tx, 'Saxo', snapshotDate, rows);
     const now = new Date().toISOString();
     for (const [currency, cash] of cashByCurrency) {
-      const existing = await db
-        .select()
+      const existing = tx.select({ id: schema.accounts.id })
         .from(schema.accounts)
         .where(and(eq(schema.accounts.source, 'saxo'), eq(schema.accounts.currency, currency)))
         .get();
+      const balance = { currentBalance: cash, lastUpdated: now };
       if (existing) {
-        await db
-          .update(schema.accounts)
-          .set({ currentBalance: cash, lastUpdated: now })
-          .where(eq(schema.accounts.id, existing.id));
+        tx.update(schema.accounts).set(balance).where(eq(schema.accounts.id, existing.id)).run();
       } else {
-        await db.insert(schema.accounts).values({
-          name: `Saxo ${currency}`,
-          source: 'saxo',
-          currency,
-          currentBalance: cash,
-          lastUpdated: now,
-        });
+        tx.insert(schema.accounts).values({ name: `Saxo ${currency}`, source: 'saxo', currency, ...balance }).run();
       }
-      accountsUpdated += 1;
     }
-  } catch (err) {
-    // Positions are the point of this sync; a balance failure shouldn't lose them.
-    logger.warn({ err }, 'Saxo balance sync failed; positions were still written');
-  }
+  });
+
+  const written = rows.length;
 
   logger.info(
     { positions: written, unmapped: unmapped.length, snapshotDate },
@@ -321,7 +303,7 @@ export async function syncSaxoPortfolio(): Promise<SaxoSyncResult> {
   return {
     positions: written,
     unmappedPositions: unmapped,
-    accountsUpdated,
+    accountsUpdated: cashByCurrency.size,
     snapshotDate,
     totalValueChf: written > 0 ? totalValueChf : null,
     instrumentsResolved,

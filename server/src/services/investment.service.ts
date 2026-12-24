@@ -6,7 +6,7 @@ import { yahooClient } from '../external/yahoo.client.js';
 import type { YuhHolding } from '../parsers/yuh-pdf.js';
 import { logger } from '../utils/logger.js';
 import { getRate } from './fx.service.js';
-import { currentHoldings, emptySnapshotRow } from './current-holdings.js';
+import { currentHoldings, replaceSnapshotHoldings, type InvestmentSource } from './current-holdings.js';
 
 export interface CashAccountUpdate {
   currency: string;
@@ -67,7 +67,7 @@ export interface CandleData {
   volume: number;
 }
 
-export type InvestmentSource = 'Yuh' | 'VIAC' | 'Saxo';
+export type { InvestmentSource };
 
 export interface ImportImpactSummary {
   source: InvestmentSource;
@@ -96,15 +96,7 @@ export interface ImportImpactSummary {
 // Holdings import
 // ---------------------------------------------------------------------------
 
-/**
- * Bulk-insert holdings for a given snapshot date and create/update the
- * corresponding portfolio_snapshot row.
- *
- * Cash positions (assetClass === 'Cash') are separated out:
- * - They are NOT inserted into the holdings table
- * - Their CHF value is subtracted from the portfolio snapshot total
- * - They are returned so the caller can update bank account balances
- */
+/** Store the statement's positions, aggregate investment value and cash accounts together. */
 export async function importHoldings(
   holdings: YuhHolding[],
   snapshotDate: string,
@@ -113,95 +105,58 @@ export async function importHoldings(
 ): Promise<{ imported: number; snapshotId: number; cashAccounts: CashAccountUpdate[] }> {
   if (holdings.length === 0) return { imported: 0, snapshotId: 0, cashAccounts: [] };
 
-  // Separate real cash positions (CHF/EUR/USD/etc.) from investment positions
-  // Crypto positions (SWQ etc.) have assetClass 'Cash' but should stay in holdings
-  const realCurrencies = new Set(['CHF', 'EUR', 'USD', 'GBP', 'ZAR', 'JPY']);
-  const cashHoldings = holdings.filter((h) => h.assetClass === 'Cash' && realCurrencies.has(h.currency));
-  const investmentHoldings = holdings.filter((h) => !(h.assetClass === 'Cash' && realCurrencies.has(h.currency)));
+  const { investmentHoldings, cashAccounts } = splitInvestmentAndCashHoldings(holdings);
+  const totalCashChf = cashAccounts.reduce((sum, cash) => sum + cash.valuationChf, 0);
+  const rows = investmentHoldings.map((h) => ({
+    securityName: h.securityName,
+    isin: h.isin ?? null,
+    assetClass: h.assetClass,
+    currency: h.currency,
+    quantity: h.quantity ?? null,
+    averagePrice: h.averagePrice ?? null,
+    marketPrice: h.marketPrice ?? null,
+    priceDate: snapshotDate,
+    valuationOriginal: h.valuationChf ?? null,
+    exchangeRate: 1,
+    valuationChf: h.valuationChf ?? null,
+    portfolioPercentage: h.portfolioPercentage ?? null,
+    snapshotDate,
+  }));
 
-  // Build cash account updates (cashHoldings already filtered to real currencies only)
-  const cashAccounts: CashAccountUpdate[] = cashHoldings.map((h) => ({
-      currency: h.currency,
-      name: h.securityName || `Yuh ${h.currency}`,
-      balance: h.quantity ?? h.valuationChf ?? 0, // quantity has original currency amount
-      valuationChf: h.valuationChf ?? 0,
-    }));
+  return db.transaction((tx) => {
+    replaceSnapshotHoldings(tx, source, snapshotDate, rows);
 
-  // Calculate total cash CHF value to subtract from portfolio total
-  const totalCashChf = cashHoldings.reduce((sum, h) => sum + (h.valuationChf ?? 0), 0);
+    // Include other providers that share the statement date.
+    const valuations = tx.select({ valuationChf: schema.holdings.valuationChf })
+      .from(schema.holdings)
+      .where(eq(schema.holdings.snapshotDate, snapshotDate))
+      .all();
+    const total = sumDbHoldingValues(valuations);
+    const values = {
+      totalValueChf: total > 0 ? total : (summary?.totalValueChf != null ? summary.totalValueChf - totalCashChf : null),
+      absolutePerformance: summary?.absolutePerformance ?? null,
+      performanceMwr: summary?.performanceMwr ?? null,
+    };
+    const { portfolioSnapshots } = schema;
+    const existing = tx.select({ id: portfolioSnapshots.id })
+      .from(portfolioSnapshots)
+      .where(eq(portfolioSnapshots.snapshotDate, snapshotDate))
+      .get();
+    let snapshotId: number;
+    if (existing) {
+      tx.update(portfolioSnapshots).set(values).where(eq(portfolioSnapshots.id, existing.id)).run();
+      snapshotId = existing.id;
+    } else {
+      snapshotId = tx.insert(portfolioSnapshots).values({ snapshotDate, ...values })
+        .returning({ id: portfolioSnapshots.id }).get().id;
+    }
 
-  // Delete existing holdings for the same source + snapshot date to allow re-import
-  // without wiping other provider statements that share the same month-end date.
-  await deleteExistingSourceHoldings(snapshotDate, source);
-
-  // Only insert investment holdings (no cash)
-  if (investmentHoldings.length > 0) {
-    const rows = investmentHoldings.map((h) => ({
-      securityName: h.securityName,
-      isin: h.isin ?? null,
-      assetClass: h.assetClass,
-      currency: h.currency,
-      quantity: h.quantity ?? null,
-      averagePrice: h.averagePrice ?? null,
-      marketPrice: h.marketPrice ?? null,
-      priceDate: snapshotDate,
-      valuationOriginal: h.valuationChf ?? null,
-      exchangeRate: 1,
-      valuationChf: h.valuationChf ?? null,
-      portfolioPercentage: h.portfolioPercentage ?? null,
-      snapshotDate,
-    }));
-
-    await db.insert(schema.holdings).values(rows);
-  } else {
-    await db.insert(schema.holdings).values(emptySnapshotRow(source, snapshotDate));
-  }
-
-  // Use the full snapshot total after this source is imported, so multiple
-  // provider statements on the same date do not overwrite each other.
-  const snapshotInvestmentTotal = await getSnapshotInvestmentTotal(snapshotDate);
-  const adjustedTotal = snapshotInvestmentTotal > 0
-    ? snapshotInvestmentTotal
-    : (summary?.totalValueChf != null ? summary.totalValueChf - totalCashChf : null);
-
-  // Upsert the portfolio snapshot
-  const existing = await db
-    .select()
-    .from(schema.portfolioSnapshots)
-    .where(eq(schema.portfolioSnapshots.snapshotDate, snapshotDate))
-    .limit(1);
-
-  let snapshotId: number;
-  if (existing.length > 0 && existing[0]) {
-    await db
-      .update(schema.portfolioSnapshots)
-      .set({
-        totalValueChf: adjustedTotal,
-        absolutePerformance: summary?.absolutePerformance ?? null,
-        performanceMwr: summary?.performanceMwr ?? null,
-      })
-      .where(eq(schema.portfolioSnapshots.id, existing[0].id));
-    snapshotId = existing[0].id;
-  } else {
-    const inserted = await db
-      .insert(schema.portfolioSnapshots)
-      .values({
-        snapshotDate,
-        totalValueChf: adjustedTotal,
-        absolutePerformance: summary?.absolutePerformance ?? null,
-        performanceMwr: summary?.performanceMwr ?? null,
-      })
-      .returning({ id: schema.portfolioSnapshots.id });
-    snapshotId = inserted[0]?.id ?? 0;
-  }
-
-  // Upsert Yuh bank accounts for each cash position
-  const updatedCash: CashAccountUpdate[] = [];
-  for (const cash of cashAccounts) {
-    if (await upsertCashAccount(cash, source, snapshotDate)) updatedCash.push(cash);
-  }
-
-  return { imported: investmentHoldings.length, snapshotId, cashAccounts: updatedCash };
+    const updatedCash: CashAccountUpdate[] = [];
+    for (const cash of cashAccounts) {
+      if (upsertCashAccount(tx, cash, source, snapshotDate)) updatedCash.push(cash);
+    }
+    return { imported: rows.length, snapshotId, cashAccounts: updatedCash };
+  });
 }
 
 export async function previewHoldingsImport(
@@ -283,10 +238,10 @@ export async function previewHoldingsImport(
 }
 
 function splitInvestmentAndCashHoldings(holdings: YuhHolding[]): {
-  cashHoldings: YuhHolding[];
   investmentHoldings: YuhHolding[];
   cashAccounts: CashAccountUpdate[];
 } {
+  // Crypto positions can also be marked as cash. Keep them in investments.
   const realCurrencies = new Set(['CHF', 'EUR', 'USD', 'GBP', 'ZAR', 'JPY']);
   const cashHoldings = holdings.filter((h) => h.assetClass === 'Cash' && realCurrencies.has(h.currency));
   const investmentHoldings = holdings.filter((h) => !(h.assetClass === 'Cash' && realCurrencies.has(h.currency)));
@@ -297,14 +252,7 @@ function splitInvestmentAndCashHoldings(holdings: YuhHolding[]): {
     valuationChf: h.valuationChf ?? 0,
   }));
 
-  return { cashHoldings, investmentHoldings, cashAccounts };
-}
-
-async function deleteExistingSourceHoldings(snapshotDate: string, source: InvestmentSource): Promise<void> {
-  const existing = await getSourceHoldingsForSnapshot(snapshotDate, source);
-  const ids = existing.map((h) => h.id);
-  if (ids.length === 0) return;
-  await db.delete(schema.holdings).where(inArray(schema.holdings.id, ids));
+  return { investmentHoldings, cashAccounts };
 }
 
 async function getPreviousSourceSnapshotDate(snapshotDate: string, source: InvestmentSource): Promise<string | null> {
@@ -332,15 +280,6 @@ async function getSourceHoldingsForSnapshot(snapshotDate: string, source: Invest
   return holdings.filter((h) => inferHoldingSource(h.securityName) === source);
 }
 
-async function getSnapshotInvestmentTotal(snapshotDate: string): Promise<number> {
-  const holdings = await db
-    .select({ valuationChf: schema.holdings.valuationChf })
-    .from(schema.holdings)
-    .where(eq(schema.holdings.snapshotDate, snapshotDate));
-
-  return sumDbHoldingValues(holdings);
-}
-
 export function inferHoldingSource(securityName: string): InvestmentSource {
   if (securityName.startsWith('VIAC ')) return 'VIAC';
   if (securityName.startsWith('Saxo ')) return 'Saxo';
@@ -364,56 +303,32 @@ function holdingIdentity(holding: Pick<YuhHolding, 'isin' | 'securityName'>): st
  * balance. Keyed by provider, so a VIAC statement never overwrites Yuh cash. A statement older
  * than the stored balance leaves it alone. Returns whether the balance was stored.
  */
-async function upsertCashAccount(cash: CashAccountUpdate, source: InvestmentSource, statementDate: string): Promise<boolean> {
-  const asOf = `${statementDate}T23:59:59.000Z`;
+function upsertCashAccount(
+  tx: Pick<typeof db, 'select' | 'insert' | 'update'>,
+  cash: CashAccountUpdate,
+  source: InvestmentSource,
+  statementDate: string,
+): boolean {
   const accountSource = source.toLowerCase();
-  const accountName = `${source} ${cash.currency}`;
-
-  const existing = await db
-    .select()
+  const existing = tx.select()
     .from(schema.accounts)
-    .where(
-      and(
-        eq(schema.accounts.source, accountSource),
-        eq(schema.accounts.currency, cash.currency),
-      ),
-    )
-    .limit(1);
+    .where(and(eq(schema.accounts.source, accountSource), eq(schema.accounts.currency, cash.currency)))
+    .get();
 
-  if (existing.length > 0 && existing[0]) {
-    if (existing[0].currentBalance != null && (existing[0].lastUpdated?.slice(0, 10) ?? '') > statementDate) {
-      logger.info({ accountId: existing[0].id, statementDate }, 'Statement is older than the stored cash balance; balance kept');
+  const balance = { currentBalance: cash.balance, lastUpdated: `${statementDate}T23:59:59.000Z` };
+  if (existing) {
+    if (existing.currentBalance != null && (existing.lastUpdated?.slice(0, 10) ?? '') > statementDate) {
+      logger.info({ accountId: existing.id, statementDate }, 'Statement is older than the stored cash balance; balance kept');
       return false;
     }
-    // Update balance (store original currency amount, not CHF conversion)
-    await db
-      .update(schema.accounts)
-      .set({
-        currentBalance: cash.balance,
-        lastUpdated: asOf,
-      })
-      .where(eq(schema.accounts.id, existing[0].id));
-
-    logger.info(
-      { accountId: existing[0].id, currency: cash.currency },
-      'Updated cash account balance',
-    );
+    tx.update(schema.accounts).set(balance).where(eq(schema.accounts.id, existing.id)).run();
   } else {
-    // Create new account (store original currency amount)
-    await db
-      .insert(schema.accounts)
-      .values({
-        name: accountName,
-        source: accountSource,
-        currency: cash.currency,
-        currentBalance: cash.balance,
-        lastUpdated: asOf,
-      });
-
-    logger.info(
-      { name: accountName, currency: cash.currency },
-      'Created cash account',
-    );
+    tx.insert(schema.accounts).values({
+      name: `${source} ${cash.currency}`,
+      source: accountSource,
+      currency: cash.currency,
+      ...balance,
+    }).run();
   }
   return true;
 }

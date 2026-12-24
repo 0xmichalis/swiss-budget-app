@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Download } from 'lucide-react';
+import { csvCell } from '@/utils/csv';
 import { cn } from '@/utils/cn';
 import { formatCurrency, formatNumber } from '@/utils/formatCurrency';
 import { SortableHeader } from '@/components/ui/SortableHeader';
@@ -37,13 +38,6 @@ export function HoldingsTable({ holdings, unresolvedISINs }: HoldingsTableProps)
 
   function openMapper(isin: string, securityName?: string) {
     setMapperState({ open: true, isin, securityName });
-  }
-
-  function csvCell(value: string | number | null | undefined) {
-    if (value === null || value === undefined) return '';
-    const text = String(value);
-    if (!/[",\n\r]/.test(text)) return text;
-    return `"${text.replace(/"/g, '""')}"`;
   }
 
   function exportCsv() {

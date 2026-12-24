@@ -17,7 +17,7 @@ vi.mock('../external/fx-rates.client.js', () => ({
 import { db, sqlite } from '../db/connection.js';
 import * as schema from '../db/schema.js';
 import { fetchRate } from '../external/fx-rates.client.js';
-import { convertToChf, getRate } from './fx.service.js';
+import { convertImportToChf, convertToChf, getRate } from './fx.service.js';
 import { clearAllTables, closeAndRemove, migrateTestDb } from '../test-utils/db.js';
 
 const fetchRateMock = vi.mocked(fetchRate);
@@ -111,6 +111,72 @@ describe('convertToChf', () => {
     fetchRateMock.mockResolvedValueOnce(0.95);
     expect(await convertToChf(0, 'EUR', '2026-03-05')).toBe(0);
     expect(fetchRateMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('convertImportToChf', () => {
+  const row = (currency: string, amount: number, date = '2026-03-05') => ({
+    currency, amount, date, description: 'Test purchase', transactionType: 'spending', rawType: 'purchase',
+  });
+
+  it('shares each daily rate, preserves order and leaves failed conversions for re-enrichment', async () => {
+    fetchRateMock.mockImplementation(async (date, from) => {
+      if (from === 'GBP') throw new Error('offline');
+      return date === '2026-03-05' ? 0.93456 : 0.85;
+    });
+    const data = await convertImportToChf([
+      row('EUR', 100), row('GBP', 22), row('CHF', 12.345), row('EUR', -50, '2026-03-05T05:30:00Z'),
+      row('EUR', 20, '2026-03-06'), row('GBP', 11),
+    ]);
+    expect(fetchRateMock).toHaveBeenCalledTimes(3);
+    expect(data.map((r) => r.amountChf)).toEqual([93.46, undefined, 12.345, -46.73, 17, undefined]);
+    expect(data[1]?.amount).toBe(22);
+  });
+
+  it('keeps at most four requests in flight across distinct days', async () => {
+    let active = 0;
+    let peak = 0;
+    fetchRateMock.mockImplementation(async () => {
+      peak = Math.max(peak, ++active);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      active--;
+      return 0.9;
+    });
+    const data = await convertImportToChf(
+      Array.from({ length: 36 }, (_, i) => row('EUR', 10 * i, `2026-01-0${1 + Math.floor(i / 4)}`)),
+    );
+    expect(peak).toBe(4);
+    expect(fetchRateMock).toHaveBeenCalledTimes(9);
+    expect(data.map((r) => r.amountChf)).toEqual(Array.from({ length: 36 }, (_, i) => i * 9));
+  });
+
+  it('stops scheduling new lookups at the deadline, but still uses known rates', async () => {
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+    try {
+      fetchRateMock.mockImplementation(async () => {
+        clock.mockReturnValue(20_000);
+        return 0.9;
+      });
+      const data = await convertImportToChf([
+        row('EUR', 10), row('USD', 10), row('GBP', 10), row('CAD', 10), row('JPY', 10), row('EUR', 11),
+      ]);
+      expect(fetchRateMock).toHaveBeenCalledTimes(4);
+      expect(data.map((r) => r.amountChf)).toEqual([9, 9, 9, 9, undefined, 9.9]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('caps distinct daily lookups without dropping transactions', async () => {
+    fetchRateMock.mockResolvedValue(0.9);
+    const rows = Array.from({ length: 3661 }, (_, day) =>
+      row('EUR', 10, new Date(Date.UTC(2010, 0, day + 1)).toISOString().slice(0, 10)),
+    );
+    const data = await convertImportToChf(rows);
+    expect(fetchRateMock).toHaveBeenCalledTimes(3660);
+    expect(data).toHaveLength(rows.length);
+    expect(data.at(-2)?.amountChf).toBe(9);
+    expect(data.at(-1)?.amountChf).toBeUndefined();
   });
 });
 

@@ -21,13 +21,15 @@ const SIG_LOCAL_FILE = 0x04034b50;
 const SIG_CENTRAL_DIR = 0x02014b50;
 const SIG_EOCD = 0x06054b50;
 
-interface ZipEntry {
-  name: string;
-  data: Buffer;
-}
+// A 15-column ether.fi statement with five bookings a day fits ten years of
+// history. Allow extra columns and ~100 bytes of XML per populated cell.
+const MAX_ROWS = 20_000;
+const MAX_COLUMNS = 64;
+const MAX_XML_BYTES = 32 * 1024 * 1024;
+const MAX_ENTRIES = 256; // The statement needs a handful of sheets and their metadata.
 
-/** Read every entry out of a ZIP buffer, walking the central directory. */
-function readZip(buf: Buffer): Map<string, Buffer> {
+/** Index the archive once. Only inflate XML parts requested by the reader. */
+function openZip(buf: Buffer) {
   // The end-of-central-directory record is at the tail, after an optional
   // comment — scan backwards for its signature.
   let eocd = -1;
@@ -43,45 +45,46 @@ function readZip(buf: Buffer): Map<string, Buffer> {
   let offset = buf.readUInt32LE(eocd + 16);
   if (offset === 0xffffffff) throw new Error('ZIP64 archives are not supported');
 
-  const entries = new Map<string, Buffer>();
+  if (entryCount > MAX_ENTRIES) throw new Error('Too many XLSX archive entries');
+  const entries = new Map<string, { offset: number; size: number }>();
 
   for (let i = 0; i < entryCount; i++) {
-    if (buf.readUInt32LE(offset) !== SIG_CENTRAL_DIR) break;
+    if (offset + 46 > eocd || buf.readUInt32LE(offset) !== SIG_CENTRAL_DIR) {
+      throw new Error('Invalid XLSX directory');
+    }
 
     const nameLen = buf.readUInt16LE(offset + 28);
     const extraLen = buf.readUInt16LE(offset + 30);
     const commentLen = buf.readUInt16LE(offset + 32);
     const localOffset = buf.readUInt32LE(offset + 42);
+    if (offset + 46 + nameLen > eocd) throw new Error('Invalid XLSX entry name');
     const name = buf.toString('utf8', offset + 46, offset + 46 + nameLen);
-
-    const entry = readLocalEntry(buf, localOffset, name);
-    if (entry) entries.set(entry.name, entry.data);
+    // The compressed size may be omitted from the local header (ZIP data descriptor).
+    entries.set(name, { offset: localOffset, size: buf.readUInt32LE(offset + 20) });
 
     offset += 46 + nameLen + extraLen + commentLen;
   }
 
-  return entries;
-}
+  let remaining = MAX_XML_BYTES;
+  return function readXml(name: string): string | undefined {
+    const entry = entries.get(name);
+    if (!entry) return undefined;
+    const { offset, size } = entry;
+    if (offset + 30 > eocd || buf.readUInt32LE(offset) !== SIG_LOCAL_FILE) {
+      throw new Error('Invalid XLSX local file header');
+    }
+    const method = buf.readUInt16LE(offset + 8);
+    if (method !== 0 && method !== 8) throw new Error('Unsupported XLSX compression method');
+    const start = offset + 30 + buf.readUInt16LE(offset + 26) + buf.readUInt16LE(offset + 28);
+    if (start + size > eocd) throw new Error('Invalid XLSX entry size');
+    if (!remaining || (method === 0 && size > remaining)) throw new Error('Expanded XLSX is too large');
 
-/**
- * Read one entry from its local file header. Sizes are taken from the local
- * header; when it defers them to a data descriptor (bit 3 of the flags) we fall
- * back to the central directory values the caller already walked past, which is
- * why sizes are re-read here rather than passed in.
- */
-function readLocalEntry(buf: Buffer, offset: number, name: string): ZipEntry | null {
-  if (buf.readUInt32LE(offset) !== SIG_LOCAL_FILE) return null;
-
-  const method = buf.readUInt16LE(offset + 8);
-  const compressedSize = buf.readUInt32LE(offset + 18);
-  const nameLen = buf.readUInt16LE(offset + 26);
-  const extraLen = buf.readUInt16LE(offset + 28);
-  const start = offset + 30 + nameLen + extraLen;
-  const raw = buf.subarray(start, start + compressedSize);
-
-  if (method === 0) return { name, data: raw };
-  if (method === 8) return { name, data: inflateRawSync(raw) };
-  throw new Error(`Unsupported ZIP compression method ${method} in "${name}"`);
+    // Limit actual output inside zlib. Declared uncompressed sizes are untrusted.
+    const raw = buf.subarray(start, start + size);
+    const data = method === 0 ? raw : inflateRawSync(raw, { maxOutputLength: remaining });
+    remaining -= data.length;
+    return data.toString('utf8');
+  };
 }
 
 /** Strip XML tags and decode the handful of entities Excel emits. */
@@ -114,50 +117,48 @@ function columnIndex(ref: string): number {
   return n - 1;
 }
 
-export interface XlsxSheet {
-  name: string;
-  rows: Array<Array<string | null>>;
-}
-
 /**
- * Parse an XLSX buffer into sheets of string cells.
+ * Parse the preferred worksheet or the first sheet if it was renamed.
  *
  * Cells are returned positionally — an empty cell is `null` and holes in the
  * row are preserved — so a header row can be zipped against data rows by index
  * without silently shifting columns.
  */
-export function parseXlsx(buffer: Buffer): XlsxSheet[] {
-  const files = readZip(buffer);
+export function readXlsxSheet(buffer: Buffer, preferred: RegExp): Array<Array<string | null>> {
+  const readXml = openZip(buffer);
 
-  const workbookXml = files.get('xl/workbook.xml');
+  const workbookXml = readXml('xl/workbook.xml');
   if (!workbookXml) throw new Error('Not a valid XLSX file (missing xl/workbook.xml)');
 
   // Shared strings: most text cells are an index into this table.
   const shared: string[] = [];
-  const sharedXml = files.get('xl/sharedStrings.xml');
+  const sharedXml = readXml('xl/sharedStrings.xml');
   if (sharedXml) {
-    const text = sharedXml.toString('utf8');
     const re = /<si>([\s\S]*?)<\/si>/g;
     let m: RegExpExecArray | null;
-    while ((m = re.exec(text)) !== null) shared.push(textRuns(m[1] ?? ''));
+    while ((m = re.exec(sharedXml)) !== null) {
+      if (shared.length >= MAX_ROWS * MAX_COLUMNS) throw new Error('Too many XLSX shared strings');
+      shared.push(textRuns(m[1] ?? ''));
+    }
   }
 
   // Sheet name → part path, resolved through the workbook relationships.
-  const relsXml = files.get('xl/_rels/workbook.xml.rels')?.toString('utf8') ?? '';
+  const relsXml = readXml('xl/_rels/workbook.xml.rels') ?? '';
   const relTargets = new Map<string, string>();
   for (const m of relsXml.matchAll(/<Relationship\b[^>]*\/?>/g)) {
+    if (relTargets.size >= MAX_ENTRIES) throw new Error('Too many XLSX relationships');
     const tag = m[0];
     const id = tag.match(/Id="([^"]+)"/)?.[1];
     const target = tag.match(/Target="([^"]+)"/)?.[1];
     if (id && target) relTargets.set(id, target.replace(/^\/?xl\//, '').replace(/^\.\//, ''));
   }
 
-  const sheets: XlsxSheet[] = [];
-  const wb = workbookXml.toString('utf8');
+  let selected: string | undefined;
   let sheetOrdinal = 0;
 
-  for (const m of wb.matchAll(/<sheet\b[^>]*\/?>/g)) {
+  for (const m of workbookXml.matchAll(/<sheet\b[^>]*\/?>/g)) {
     sheetOrdinal += 1;
+    if (sheetOrdinal > MAX_ENTRIES) throw new Error('Too many XLSX worksheets');
     const tag = m[0];
     const name = decodeXmlText(tag.match(/name="([^"]*)"/)?.[1] ?? `Sheet${sheetOrdinal}`);
     const rid = tag.match(/r:id="([^"]+)"/)?.[1];
@@ -165,24 +166,27 @@ export function parseXlsx(buffer: Buffer): XlsxSheet[] {
     const path =
       (rid && relTargets.get(rid) && `xl/${relTargets.get(rid)}`) ||
       `xl/worksheets/sheet${sheetOrdinal}.xml`;
-    const sheetXml = files.get(path);
-    if (!sheetXml) continue;
-
-    sheets.push({ name, rows: parseSheet(sheetXml.toString('utf8'), shared) });
+    selected ??= path;
+    if (preferred.test(name)) {
+      selected = path;
+      break;
+    }
   }
 
-  if (sheets.length === 0) throw new Error('XLSX contained no readable worksheets');
-  return sheets;
+  const sheet = selected && readXml(selected);
+  if (!sheet) throw new Error('XLSX contained no readable worksheet');
+  return parseSheet(sheet, shared);
 }
 
 function parseSheet(xml: string, shared: string[]): Array<Array<string | null>> {
   const rows: Array<Array<string | null>> = [];
 
   for (const rowMatch of xml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
+    if (rows.length >= MAX_ROWS) throw new Error('Too many XLSX rows');
     const rowXml = rowMatch[1] ?? '';
     const cells: Array<string | null> = [];
 
-    for (const cellMatch of rowXml.matchAll(/<c\b([^>]*)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+    for (const cellMatch of rowXml.matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
       const attrs = cellMatch[1] ?? '';
       const body = cellMatch[2] ?? '';
       const ref = attrs.match(/r="([A-Z]+\d+)"/)?.[1];
@@ -190,6 +194,7 @@ function parseSheet(xml: string, shared: string[]): Array<Array<string | null>> 
 
       // Honour the cell reference so blank columns keep their position.
       const idx = ref ? columnIndex(ref) : cells.length;
+      if (idx >= MAX_COLUMNS) throw new Error('Too many XLSX columns');
       while (cells.length < idx) cells.push(null);
 
       let value: string | null = null;

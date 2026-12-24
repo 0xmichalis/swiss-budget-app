@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 export interface ZerionPortfolio {
   totalValueChf: number;
@@ -75,11 +76,11 @@ interface ZerionPortfolioResponse {
   };
 }
 
-// The Zerion key is on the demo tier: 1 request/second and ~300/day per org.
-// Firing the portfolio and positions calls concurrently tripped the per-second
-// limit, and the 429 used to be swallowed as "no positions" — wiping stored
-// holdings. Requests are now serialised with a minimum gap and retried on 429,
-// and failures throw so callers keep their last good snapshot.
+// The demo tier allows one request per second. Bound pagination by the
+// client's 30 s timeout, leaving about 8 s for latency at twenty pages.
+const ORIGIN = 'https://api.zerion.io';
+const MAX_PAGES = 20;
+const SYNC_TIMEOUT_MS = 30_000;
 const MIN_GAP_MS = 1100;
 const MAX_RETRIES = 3;
 let queue: Promise<unknown> = Promise.resolve();
@@ -94,24 +95,30 @@ function authHeaders(): Record<string, string> {
   };
 }
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function zerionGet<T>(url: string, params?: Record<string, string>): Promise<T> {
+async function zerionGet<T>(url: URL, signal: AbortSignal): Promise<T> {
+  if (url.protocol !== 'https:' || url.origin !== ORIGIN || url.username || url.password) {
+    throw new Error('Unexpected Zerion endpoint');
+  }
   const run = async (): Promise<T> => {
     for (let attempt = 0; ; attempt++) {
       const wait = lastRequestAt + MIN_GAP_MS - Date.now();
-      if (wait > 0) await sleep(wait);
+      if (wait > 0) await sleep(wait, undefined, { signal });
+      signal.throwIfAborted();
       lastRequestAt = Date.now();
       try {
-        const response = await axios.get<T>(url, { params, headers: authHeaders(), timeout: 15000 });
+        const response = await axios.get<T>(url.href, {
+          headers: authHeaders(), timeout: 15_000, signal, maxRedirects: 0,
+        });
+        signal.throwIfAborted();
         return response.data;
       } catch (err) {
         const status = axios.isAxiosError(err) ? err.response?.status : undefined;
         if (status === 429 && attempt < MAX_RETRIES) {
-          await sleep(MIN_GAP_MS * 2 ** (attempt + 1));
+          await sleep(MIN_GAP_MS * 2 ** (attempt + 1), undefined, { signal });
           continue;
         }
-        throw err;
+        // eslint-disable-next-line preserve-caught-error -- the original error contains the authenticated request.
+        throw new Error(status ? `Zerion returned HTTP ${status}` : 'Zerion request failed');
       }
     }
   };
@@ -126,10 +133,10 @@ function positionsFilter(address: string): string {
 }
 
 export async function getPortfolio(address: string): Promise<ZerionPortfolio> {
-  const data = await zerionGet<ZerionPortfolioResponse>(
-    `https://api.zerion.io/v1/wallets/${address}/portfolio`,
-    { currency: 'chf', 'filter[positions]': positionsFilter(address) },
-  );
+  const url = new URL(`${ORIGIN}/v1/wallets/${encodeURIComponent(address)}/portfolio`);
+  url.searchParams.set('currency', 'chf');
+  url.searchParams.set('filter[positions]', positionsFilter(address));
+  const data = await zerionGet<ZerionPortfolioResponse>(url, AbortSignal.timeout(SYNC_TIMEOUT_MS));
   const attrs = data.data.attributes;
   return {
     totalValueChf: attrs.total.positions,
@@ -148,16 +155,21 @@ export async function getPortfolio(address: string): Promise<ZerionPortfolio> {
 /** All non-trash positions for a wallet. Loans are returned with a negative value. */
 export async function getPositions(address: string): Promise<ZerionPosition[]> {
   const positions: ZerionPosition[] = [];
-  let url: string | null = `https://api.zerion.io/v1/wallets/${address}/positions/`;
-  let params: Record<string, string> | undefined = {
+  let url = new URL(`${ORIGIN}/v1/wallets/${encodeURIComponent(address)}/positions/`);
+  url.search = new URLSearchParams({
     currency: 'chf',
     'filter[positions]': positionsFilter(address),
     'filter[trash]': 'only_non_trash',
     sort: '-value',
-  };
+  }).toString();
 
-  while (url) {
-    const page: ZerionPositionsResponse = await zerionGet<ZerionPositionsResponse>(url, params);
+  const signal = AbortSignal.timeout(SYNC_TIMEOUT_MS);
+  const seen = new Set<string>();
+  while (seen.size < MAX_PAGES) {
+    url.hash = '';
+    if (seen.has(url.href)) throw new Error('Repeated Zerion positions page');
+    seen.add(url.href);
+    const page = await zerionGet<ZerionPositionsResponse>(url, signal);
     for (const item of page.data) {
       const attrs = item.attributes;
       const isLoan = attrs.position_type === 'loan' || attrs.position_type === 'borrowed';
@@ -174,9 +186,11 @@ export async function getPositions(address: string): Promise<ZerionPosition[]> {
         protocol: attrs.protocol ?? null,
       });
     }
-    // The next link already carries the query string.
-    url = page.links?.next ?? null;
-    params = undefined;
+    const next = page.links?.next;
+    if (next == null) return positions;
+    const parsed = typeof next === 'string' && URL.parse(next);
+    if (!parsed) throw new Error('Invalid Zerion positions link');
+    url = parsed;
   }
-  return positions;
+  throw new Error('Too many Zerion positions pages');
 }

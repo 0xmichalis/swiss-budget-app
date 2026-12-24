@@ -6,8 +6,8 @@
  * rather than frozen at import time: tests and CLI scripts set process.env before
  * (or after) importing modules, and must keep working.
  *
- * `validateConfig()` runs once at startup (server + CLI scripts via load-env) and
- * reports every invalid value at once instead of failing deep inside a request.
+ * load-env reports configuration errors for CLI scripts. The server checks them
+ * again before opening a listener and refuses to start on invalid settings.
  */
 import { z } from 'zod';
 
@@ -66,7 +66,7 @@ const schema = z.object({
 
 export type Config = z.infer<typeof schema>;
 
-/** Parsed view of the current environment. Invalid values fall back to defaults; see validateConfig. */
+/** Parsed view of the current environment. Invalid values fall back to defaults; see configProblems. */
 export function config(): Config {
   const parsed = schema.safeParse(process.env);
   if (parsed.success) return parsed.data;
@@ -87,7 +87,19 @@ export function configProblems(): string[] {
   }
   const c = config();
   if (c.NODE_ENV === 'production' && !c.AUTH_DISABLED && (!c.AUTH_USERNAME || !c.AUTH_PASSWORD)) {
-    problems.push('AUTH_USERNAME/AUTH_PASSWORD missing in production (requests will get 503)');
+    problems.push('AUTH_USERNAME/AUTH_PASSWORD missing in production');
   }
   return problems;
+}
+
+/** Do not rely on a request's Host header to limit access to the local machine. */
+export function serverConfig(): Config {
+  // load-env already printed the individual configuration problems.
+  if (configProblems().length) throw new Error('Invalid server configuration');
+  const c = config();
+  const loopback = ['127.0.0.1', '::1', 'localhost'].includes(c.HOST.toLowerCase());
+  if (!loopback && !c.AUTH_DISABLED && (!c.AUTH_USERNAME || !c.AUTH_PASSWORD)) {
+    throw new Error('Set AUTH_USERNAME and AUTH_PASSWORD before listening outside loopback');
+  }
+  return c;
 }

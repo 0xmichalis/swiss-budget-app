@@ -11,8 +11,8 @@ import { parseZkbCsv, type ZkbParseResult } from '../parsers/zkb-csv.js';
 import { parseEtherfi } from '../parsers/etherfi-xlsx.js';
 import { parsePlasmaOneCsv } from '../parsers/plasma-one-csv.js';
 import { findDuplicates } from '../services/dedup.service.js';
-import { importFromSource, type EnrichedTransaction } from '../services/transaction.service.js';
-import { convertToChf } from '../services/fx.service.js';
+import { importFromSource } from '../services/transaction.service.js';
+import { convertImportToChf } from '../services/fx.service.js';
 import { autoCategorize, type AutoCategorizeResult } from '../services/categorization.service.js';
 import { db } from '../db/connection.js';
 import * as schema from '../db/schema.js';
@@ -121,6 +121,8 @@ async function handleImport(
       if (source === 'etherfi') {
         // xlsx (binary) until Oct 2026, csv since — detected from the bytes, not the file name.
         const etherfi = parseEtherfi(raw);
+        // A file-level failure must not create an empty account or completed batch.
+        if (etherfi.errors[0]?.line === 0) throw new Error(etherfi.errors[0].message);
         parseResult = etherfi;
         notes.skippedDeclined = etherfi.skipped.declined;
         notes.skippedCancelled = etherfi.skipped.cancelled;
@@ -194,16 +196,7 @@ async function handleImport(
     }
 
     // Enrich with CHF amounts before opening the write transaction.
-    const enriched: EnrichedTransaction[] = await Promise.all(
-      toImport.map(async (tx) => {
-        try {
-          const amountChf = await convertToChf(tx.amount, tx.currency, tx.date);
-          return { ...tx, amountChf };
-        } catch {
-          return tx;
-        }
-      }),
-    );
+    const enriched = await convertImportToChf(toImport);
 
     // Generate batch ID
     const batchId = randomUUID();
@@ -318,7 +311,6 @@ async function handleImport(
         total: result.total,
         imported: result.imported,
         duplicates: result.duplicates,
-        ...notes,
       },
       'Import completed',
     );

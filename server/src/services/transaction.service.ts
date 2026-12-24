@@ -45,7 +45,8 @@ export function importFromSource(
       categorySource: tx.categorySource ?? undefined,
       transactionType: tx.transactionType,
       rawType: tx.rawType,
-      cardNumber: tx.cardNumber ?? undefined,
+      // Keep only the identifying suffix, even if a statement includes the full number.
+      cardNumber: tx.cardNumber?.trim().match(/\d{4}$/)?.[0],
       location: tx.location ?? undefined,
       isDuplicate: false,
       importBatchId: batchId,

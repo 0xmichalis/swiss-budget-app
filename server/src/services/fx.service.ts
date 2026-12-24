@@ -3,6 +3,7 @@ import * as schema from '../db/schema.js';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { fetchRate } from '../external/fx-rates.client.js';
 import { logger } from '../utils/logger.js';
+import type { ParsedTransaction } from '../types/index.js';
 
 /**
  * Hardcoded fallback rates to CHF for when the API is unavailable.
@@ -104,5 +105,44 @@ export async function convertToChf(
   if (currency === 'CHF') return amount;
 
   const rate = await getRate(date, currency, 'CHF');
+  return applyRate(amount, rate);
+}
+
+function applyRate(amount: number, rate: number): number {
   return Math.round(amount * rate * 100) / 100;
+}
+
+// Two foreign currencies over five years of daily statements. Leave time for
+// the last 5s rate lookup and the SQLite write within the client's 30s timeout.
+const MAX_IMPORT_RATES = 2 * 366 * 5;
+const RATE_LOOKUP_WINDOW_MS = 20_000;
+const CONCURRENT_LOOKUPS = 4;
+
+/** Share one lookup per day and currency, including failures. Unresolved rows
+ * keep their original amounts and can be re-enriched later. */
+export async function convertImportToChf(rows: ParsedTransaction[]) {
+  const rates = new Map<string, number | undefined>();
+  const pending = rows.values();
+  const deadline = performance.now() + RATE_LOOKUP_WINDOW_MS;
+  const rateKey = (row: ParsedTransaction) => `${row.date.slice(0, 10)}:${row.currency}`;
+
+  async function fetchRates() {
+    for (const row of pending) {
+      if (row.currency === 'CHF') continue;
+      const key = rateKey(row);
+      if (rates.has(key)) continue;
+      if (rates.size >= MAX_IMPORT_RATES || performance.now() >= deadline) break;
+      // Claim the pair before yielding so other workers can pick a different day.
+      rates.set(key, undefined);
+      const rate = await getRate(row.date.slice(0, 10), row.currency, 'CHF').catch(() => undefined);
+      rates.set(key, rate);
+    }
+  }
+
+  await Promise.all(Array.from({ length: CONCURRENT_LOOKUPS }, fetchRates));
+  return rows.map((row) => {
+    if (row.currency === 'CHF') return { ...row, amountChf: row.amount };
+    const rate = rates.get(rateKey(row));
+    return { ...row, amountChf: rate === undefined ? undefined : applyRate(row.amount, rate) };
+  });
 }

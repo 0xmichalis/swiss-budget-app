@@ -112,6 +112,16 @@ export interface InvestmentImportImpact {
   existingSameDateHoldings: number;
 }
 
+/** How the rows read from the statement compare with the total printed on it. */
+export interface StatementCheck {
+  complete: boolean;
+  /** Null when the statement has no total that covers the same rows. */
+  statedChf: number | null;
+  readChf: number;
+  skippedChf: number;
+  differenceChf: number | null;
+}
+
 export interface InvestmentImportPreview {
   provider: InvestmentPdfProvider;
   source: 'Yuh' | 'VIAC' | 'Saxo';
@@ -119,6 +129,7 @@ export interface InvestmentImportPreview {
   summary: ImportResult['summary'];
   impact: InvestmentImportImpact;
   parseErrors: Array<{ line: number; message: string }>;
+  statementCheck: StatementCheck;
   tickerMappings: Array<{
     isin: string;
     ticker: string;
@@ -180,11 +191,17 @@ export async function setISINMapping(
   return res.data.data;
 }
 
-/** Upload a Yuh PDF portfolio statement and import the holdings. */
-export async function importYuhPdf(file: File): Promise<ImportResult> {
+/** The server refuses a statement with missing rows unless `acceptIncomplete` is set. */
+function statementForm(file: File, acceptIncomplete: boolean): FormData {
   const formData = new FormData();
   formData.append('file', file);
-  const res = await api.post<{ success: boolean; data: ImportResult }>('/investments/yuh-pdf', formData, {
+  if (acceptIncomplete) formData.append('acceptIncomplete', 'true');
+  return formData;
+}
+
+/** Upload a Yuh PDF portfolio statement and import the holdings. */
+export async function importYuhPdf(file: File, acceptIncomplete = false): Promise<ImportResult> {
+  const res = await api.post<{ success: boolean; data: ImportResult }>('/investments/yuh-pdf', statementForm(file, acceptIncomplete), {
     headers: { 'Content-Type': 'multipart/form-data' },
     timeout: 60_000,
   });
@@ -192,10 +209,8 @@ export async function importYuhPdf(file: File): Promise<ImportResult> {
 }
 
 /** Upload a VIAC Invest PDF portfolio statement and import the holdings. */
-export async function importViacPdf(file: File): Promise<ImportResult> {
-  const formData = new FormData();
-  formData.append('file', file);
-  const res = await api.post<{ success: boolean; data: ImportResult }>('/investments/viac-pdf', formData, {
+export async function importViacPdf(file: File, acceptIncomplete = false): Promise<ImportResult> {
+  const res = await api.post<{ success: boolean; data: ImportResult }>('/investments/viac-pdf', statementForm(file, acceptIncomplete), {
     headers: { 'Content-Type': 'multipart/form-data' },
     timeout: 60_000,
   });
@@ -203,10 +218,8 @@ export async function importViacPdf(file: File): Promise<ImportResult> {
 }
 
 /** Upload a Saxo transaction and balance report PDF and import the holdings. */
-export async function importSaxoPdf(file: File): Promise<ImportResult> {
-  const formData = new FormData();
-  formData.append('file', file);
-  const res = await api.post<{ success: boolean; data: ImportResult }>('/investments/saxo-pdf', formData, {
+export async function importSaxoPdf(file: File, acceptIncomplete = false): Promise<ImportResult> {
+  const res = await api.post<{ success: boolean; data: ImportResult }>('/investments/saxo-pdf', statementForm(file, acceptIncomplete), {
     headers: { 'Content-Type': 'multipart/form-data' },
     timeout: 60_000,
   });
@@ -234,8 +247,9 @@ export async function previewInvestmentPdf(
 export async function importInvestmentPdf(
   provider: InvestmentPdfProvider,
   file: File,
+  acceptIncomplete: boolean,
 ): Promise<ImportResult> {
-  if (provider === 'viac') return importViacPdf(file);
-  if (provider === 'saxo') return importSaxoPdf(file);
-  return importYuhPdf(file);
+  if (provider === 'viac') return importViacPdf(file, acceptIncomplete);
+  if (provider === 'saxo') return importSaxoPdf(file, acceptIncomplete);
+  return importYuhPdf(file, acceptIncomplete);
 }

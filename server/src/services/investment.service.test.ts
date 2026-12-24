@@ -32,6 +32,59 @@ const holding = (o: Partial<Holding>): Holding =>
 const cash = (balance: number) => holding({ securityName: 'Yuh CHF', assetClass: 'Cash', quantity: balance, valuationChf: balance });
 
 describe('importHoldings', () => {
+  const date = '2026-05-31';
+  const snapshot = () => ({
+    holdings: db.select().from(schema.holdings).all(),
+    totals: db.select().from(schema.portfolioSnapshots).all(),
+    accounts: db.select().from(schema.accounts).all(),
+  });
+
+  it.each(['INSERT ON holdings', 'UPDATE ON portfolio_snapshots', 'UPDATE ON accounts'])(
+    'keeps the previous statement when %s fails',
+    async (stage) => {
+      await importHoldings([holding({}), cash(500)], date);
+      const before = snapshot();
+      sqlite.exec(`CREATE TEMP TRIGGER fail_write BEFORE ${stage} BEGIN SELECT RAISE(ABORT, 'write failed'); END`);
+      try {
+        await expect(importHoldings([holding({ valuationChf: 200 }), cash(700)], date)).rejects.toThrow();
+        expect(snapshot()).toEqual(before);
+      } finally {
+        sqlite.exec('DROP TRIGGER fail_write');
+      }
+    },
+  );
+
+  it('replaces only the matching statement and includes other providers in the total', async () => {
+    await importHoldings([holding({ securityName: 'VIAC Fund' })], date, undefined, 'VIAC');
+    const first = await importHoldings([holding({}), cash(500)], date);
+    const result = await importHoldings([holding({ valuationChf: 250 }), cash(700)], date);
+    expect(result.snapshotId).toBe(first.snapshotId);
+    expect(snapshot()).toMatchObject({
+      holdings: [{ securityName: 'VIAC Fund' }, { securityName: 'Alpha ETF', valuationChf: 250 }],
+      totals: [{ totalValueChf: 350 }],
+      accounts: [{ currentBalance: 700 }],
+    });
+  });
+
+  it('keeps one snapshot across batch boundaries and a failed final batch', async () => {
+    const batch = Array.from({ length: 200 }, (_, i) => holding({ securityName: `Fund ${i}` }));
+    await importHoldings(batch, date);
+    const before = snapshot();
+    const next = [...batch, holding({ securityName: 'Extra fund' })];
+    sqlite.exec(`CREATE TEMP TRIGGER fail_write BEFORE INSERT ON holdings
+      WHEN NEW.security_name = 'Extra fund' BEGIN SELECT RAISE(ABORT, 'write failed'); END`);
+    try {
+      await expect(importHoldings(next, date)).rejects.toThrow();
+      expect(snapshot()).toEqual(before);
+    } finally {
+      sqlite.exec('DROP TRIGGER fail_write');
+    }
+    await importHoldings(next, date);
+    expect(snapshot().holdings).toHaveLength(201);
+    await importHoldings(batch, date);
+    expect(snapshot().holdings).toHaveLength(200);
+  });
+
   it('keeps the newer cash balance when an older statement is imported later', async () => {
     await importHoldings([holding({}), cash(500)], '2026-05-31');
     const older = await importHoldings([holding({}), cash(900)], '2026-03-31');

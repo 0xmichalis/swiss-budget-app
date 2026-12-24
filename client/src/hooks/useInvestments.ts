@@ -170,8 +170,8 @@ export function usePreviewInvestmentPdf() {
 export function useImportInvestmentPdf() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ provider, file }: { provider: InvestmentPdfProvider; file: File }) =>
-      importInvestmentPdf(provider, file),
+    mutationFn: ({ provider, file, acceptIncomplete }: { provider: InvestmentPdfProvider; file: File; acceptIncomplete: boolean }) =>
+      importInvestmentPdf(provider, file, acceptIncomplete),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: investmentKeys.holdings() });
       qc.invalidateQueries({ queryKey: investmentKeys.isinMappings() });
