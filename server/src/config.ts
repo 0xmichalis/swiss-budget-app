@@ -44,6 +44,7 @@ const schema = z.object({
   // Dedicated names prevent unrelated OpenAI credentials from enabling financial prompts.
   OPENAI_COMPATIBLE_BASE_URL: optionalString,
   OPENAI_COMPATIBLE_MODEL: optionalString,
+  OPENAI_COMPATIBLE_DISABLE_CATEGORY_REASONING: bool,
   OPENAI_COMPATIBLE_API_KEY: optionalString,
   OPENAI_COMPATIBLE_ALLOW_REMOTE: bool,
 

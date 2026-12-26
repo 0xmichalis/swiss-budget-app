@@ -92,6 +92,7 @@ describe('OpenAI-compatible models', () => {
   });
 
   it('uses the selected model, direct connections and the caller’s token budget', async () => {
+    vi.stubEnv('OPENAI_COMPATIBLE_DISABLE_CATEGORY_REASONING', 'true');
     expect(await isAvailable()).toBe(true);
     expect(await generate('Test', { temperature: 0.1, maxTokens: 30 })).toBe('Groceries');
     const direct = expect.objectContaining({
@@ -102,6 +103,18 @@ describe('OpenAI-compatible models', () => {
       model: 'test-chat', messages, stream: false, max_completion_tokens: 30,
     }, direct);
     expect(vi.mocked(axios.post).mock.calls[0]?.[2]?.headers).toBeUndefined();
+  });
+
+  it('can reserve the completion budget for the answer without retrying rejected requests', async () => {
+    const options = { maxTokens: 30, disableReasoning: true };
+    expect(await generate('Test', options)).toBe('Groceries');
+    expect(axios.post).toHaveBeenCalledWith('/chat/completions', {
+      model: 'test-chat', messages, stream: false, max_completion_tokens: 30, reasoning_effort: 'none',
+    }, expect.anything());
+
+    vi.mocked(axios.post).mockRejectedValueOnce(new Error('Unsupported reasoning effort'));
+    expect(await generate('Test', options)).toBeNull();
+    expect(axios.post).toHaveBeenCalledTimes(2);
   });
 
   it.each([
