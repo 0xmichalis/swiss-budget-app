@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { config } from '../config.js';
 import * as llm from './llm.service.js';
 import type { MonthlyReport } from './report.service.js';
 
@@ -76,7 +77,12 @@ ${JSON.stringify(choices.map((text, i) => ({ id: i + 1, text })))}`;
     { role: 'system', content: prompt },
     ...(chat?.history ?? []),
     { role: 'user', content: chat?.question ?? 'Give me a general review of this month.' },
-  ], { temperature: 0.1, maxTokens: 512, responseSchema: z.toJSONSchema(selection, { target: 'draft-7' }) });
+  ], {
+    temperature: 0.1,
+    maxTokens: 512,
+    disableReasoning: config().OPENAI_COMPATIBLE_DISABLE_REPORT_RANKING_REASONING,
+    responseSchema: z.toJSONSchema(selection, { target: 'draft-7' }),
+  });
 
   // Even a server that ignores structured output cannot inject its own figures or prose.
   if (!response || response.length > 128) return null;

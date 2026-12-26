@@ -22,9 +22,25 @@ beforeEach(() => {
   vi.spyOn(llm, 'isEnabled').mockReturnValue(true);
   vi.spyOn(llm, 'chat').mockResolvedValue(null);
 });
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
 
 describe('model selection', () => {
+  it.each([undefined, 'false', 'true'])('honours the ranking opt-out (%s) independently of categories', async (setting) => {
+    vi.stubEnv('OPENAI_COMPATIBLE_DISABLE_CATEGORY_REASONING', setting === 'true' ? 'false' : 'true');
+    vi.stubEnv('OPENAI_COMPATIBLE_DISABLE_REPORT_RANKING_REASONING', setting);
+    await reportInsights(report);
+    await reportInsights(report, chat);
+    expect(llm.chat).toHaveBeenCalledTimes(2);
+    for (const [, options] of vi.mocked(llm.chat).mock.calls) {
+      expect(options).toMatchObject({
+        maxTokens: 512, responseSchema: expect.any(Object), disableReasoning: setting === 'true',
+      });
+    }
+  });
+
   it('keeps the selected order and removes duplicate picks without dropping required facts', async () => {
     vi.mocked(llm.chat).mockResolvedValue('{"picks":[3,3,1]}');
     const answer = await reportInsights(report, chat);

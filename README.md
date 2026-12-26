@@ -205,10 +205,15 @@ Use the API root and exact model ID for your server. The app sends non-streaming
 `/chat/completions` with `max_completion_tokens` and reads the first reply's text.
 If the server requires a bearer token, enter it under [API Keys](#api-keys).
 
-Transaction categorisation allows 30 tokens for a single label. A reasoning model
-can spend that budget before returning any text. If your server supports
-`reasoning_effort: "none"`, set `OPENAI_COMPATIBLE_DISABLE_CATEGORY_REASONING=true`
-to reserve those tokens for the label. Other requests keep the server's default.
+A reasoning model can spend its token budget before returning an answer. If your
+server supports `reasoning_effort: "none"`, you can disable reasoning for either
+task independently. Both settings default to `false`.
+
+- `OPENAI_COMPATIBLE_DISABLE_CATEGORY_REASONING=true` reserves 30 tokens for a category label.
+- `OPENAI_COMPATIBLE_DISABLE_REPORT_RANKING_REASONING=true` reserves 512 tokens for selecting
+  statement IDs in monthly commentary and report chat.
+
+Other requests keep the server's default.
 
 Settings shows **Model listed** when `/models` includes the configured ID. This check does not send
 a prompt. If the server omits the model list, Settings shows **Configured** and chat can still work.

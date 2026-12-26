@@ -93,6 +93,7 @@ describe('OpenAI-compatible models', () => {
 
   it('uses the selected model, direct connections and the caller’s token budget', async () => {
     vi.stubEnv('OPENAI_COMPATIBLE_DISABLE_CATEGORY_REASONING', 'true');
+    vi.stubEnv('OPENAI_COMPATIBLE_DISABLE_REPORT_RANKING_REASONING', 'true');
     expect(await isAvailable()).toBe(true);
     expect(await generate('Test', { temperature: 0.1, maxTokens: 30 })).toBe('Groceries');
     const direct = expect.objectContaining({
@@ -103,6 +104,15 @@ describe('OpenAI-compatible models', () => {
       model: 'test-chat', messages, stream: false, max_completion_tokens: 30,
     }, direct);
     expect(vi.mocked(axios.post).mock.calls[0]?.[2]?.headers).toBeUndefined();
+  });
+
+  it('preserves the selection schema when report ranking opts out of reasoning', async () => {
+    const schema = { type: 'object', properties: { picks: { type: 'array' } } };
+    await chat(messages, { responseSchema: schema, maxTokens: 512, disableReasoning: true });
+    expect(axios.post).toHaveBeenCalledWith('/chat/completions', {
+      model: 'test-chat', messages, stream: false, max_completion_tokens: 512, reasoning_effort: 'none',
+      response_format: { type: 'json_schema', json_schema: { name: 'selection', strict: true, schema } },
+    }, expect.anything());
   });
 
   it('can reserve the completion budget for the answer without retrying rejected requests', async () => {
