@@ -2,7 +2,7 @@
  * autoCategorize: rules → merchant history → built-ins, with treatment (type, share, spread)
  * inherited from the merchant's earlier rows. No model is called on this path.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const testDir = await vi.hoisted(async () => {
   const { createTempDbDir } = await import('../test-utils/db.js');
@@ -15,7 +15,7 @@ vi.mock('./llm.service.js', () => ({ generate }));
 import { db, sqlite } from '../db/connection.js';
 import * as schema from '../db/schema.js';
 import { eq } from 'drizzle-orm';
-import { autoCategorize } from './categorization.service.js';
+import { autoCategorize, categorize } from './categorization.service.js';
 import { clearAllTables, closeAndRemove, migrateTestDb } from '../test-utils/db.js';
 
 type TxInsert = typeof schema.transactions.$inferInsert;
@@ -35,6 +35,18 @@ beforeEach(() => {
   generate.mockClear();
 });
 afterAll(() => closeAndRemove(sqlite, testDir));
+
+describe('AI categorization', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each([undefined, 'false', 'true'])('respects the reasoning opt-out (%s)', async (setting) => {
+    vi.stubEnv('OPENAI_COMPATIBLE_DISABLE_CATEGORY_REASONING', setting);
+    expect(await categorize({ id: 1, description: 'Unknown merchant' })).toBeNull();
+    expect(generate).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+      maxTokens: 30, disableReasoning: setting === 'true',
+    }));
+  });
+});
 
 describe('autoCategorize', () => {
   it('labels a known merchant from its history and inherits the 50/50 share', async () => {

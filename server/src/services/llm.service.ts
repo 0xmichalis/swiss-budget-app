@@ -13,7 +13,12 @@ const DISCOVERY_MS = 5_000;
 // Allow room for model catalogues while bounding buffered, decompressed responses.
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 
-type ChatOptions = { temperature?: number; maxTokens?: number; responseSchema?: Record<string, unknown> };
+type ChatOptions = {
+  temperature?: number;
+  maxTokens?: number;
+  disableReasoning?: boolean;
+  responseSchema?: Record<string, unknown>;
+};
 type Message = { role: 'system' | 'user' | 'assistant'; content: string };
 
 function endpoint() {
@@ -94,6 +99,7 @@ export async function chat(messages: Message[], options?: ChatOptions): Promise<
         '/chat/completions',
         {
           ...common, max_completion_tokens: maxTokens,
+          ...(options?.disableReasoning && { reasoning_effort: 'none' }),
           ...(schema && { response_format: { type: 'json_schema', json_schema: { name: 'selection', strict: true, schema } } }),
         },
         http,

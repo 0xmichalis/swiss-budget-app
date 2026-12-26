@@ -3,6 +3,7 @@ import * as schema from '../db/schema.js';
 import { and, eq, isNotNull, isNull } from 'drizzle-orm';
 import type { CategoryResult } from '../types/index.js';
 import { logger } from '../utils/logger.js';
+import { config } from '../config.js';
 import * as llm from './llm.service.js';
 import { buildMerchantProfiles, isAlwaysWorkMerchant, mayRetype, merchantKey, type MerchantProfile } from './merchant-memory.js';
 
@@ -291,7 +292,11 @@ Transaction details:
 
 Respond with ONLY the category name, nothing else. If unsure, respond with the best guess.`;
 
-  const response = await llm.generate(prompt, { temperature: 0.1, maxTokens: 30 });
+  const response = await llm.generate(prompt, {
+    temperature: 0.1,
+    maxTokens: 30,
+    disableReasoning: config().OPENAI_COMPATIBLE_DISABLE_CATEGORY_REASONING,
+  });
   if (!response) return null;
 
   // Clean the response and validate it's a known category
